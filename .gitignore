@@ -1,0 +1,21 @@
+# Visual Studio
+.vs/
+*.user
+*.suo
+# Build output
+bin/
+build/
+x64/
+*.pdb
+*.ilk
+# PIX / RenderDoc captures
+*.wpix
+*.rdc
+# ImGui window layout (per user)
+imgui.ini
+# Per-user engine settings, autosaves and half-written saves
+Saved/
+*.autosave.json
+*.tmp
+# File > Export game output (a built game, not source)
+Export/

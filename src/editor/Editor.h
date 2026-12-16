@@ -1,0 +1,271 @@
+#pragma once
+
+#include "core/Json.h"
+#include "editor/GameExporter.h"
+#include "scene/GameObject.h"
+#include "scene/Scene.h"
+
+#include <DirectXMath.h>
+#include <optional>
+#include <string>
+
+namespace ge
+{
+	class AudioSystem;
+	class Benchmark;
+	class Camera;
+	class GameModule;
+	class GpuProfiler;
+	class GrassRenderer;
+	class ImGuiLayer;
+	class MeshLibrary;
+	class JobSystem;
+	class ObjectPass;
+	class Scene;
+	class Window;
+	struct RenderOptions;
+
+	/** What the editor works on. All owned by App and alive as long as the editor. */
+	struct EditorContext
+	{
+		Scene* SceneToEdit = nullptr;
+		MeshLibrary* Meshes = nullptr;
+		Camera* ViewCamera = nullptr;
+		GrassRenderer* Grass = nullptr;
+		GpuProfiler* Profiler = nullptr;
+		const ObjectPass* Objects = nullptr;
+		RenderOptions* Options = nullptr;
+		Window* AppWindow = nullptr;		// mouse capture while playing
+		ImGuiLayer* Ui = nullptr;			// the HUD's font
+		AudioSystem* Audio = nullptr;		// volumes (Audio panel); may have no device
+		JobSystem* Jobs = nullptr;			// the Jobs panel's timeline
+		GameModule* Game = nullptr;			// the game: its create menu, play mode, HUD
+		Benchmark* Bench = nullptr;			// Window > Benchmark: the plan, the run button, the results
+	};
+
+	/**
+	 * The in-engine editor, drawn with ImGui:
+	 *
+	 *   Menu bar    GameObject > the game's objects (GameModule::DrawCreateMenu), Duplicate, Delete
+	 *   Hierarchy   every object in the scene; click to select, double-click to fly the camera to it,
+	 *               right-click for Duplicate / Delete
+	 *   Inspector   the selected object's name, transform and components
+	 *   Grass       the live grass settings, the render path and the debug views
+		 *   Stats       frame times and counts
+	 *   Audio       volumes per bus, mute, and where each sound comes from (a file or built in)
+	 *   AI          every AI agent in the scene: its behaviour tree live (what ran, what it returned),
+	 *               its blackboard and what it believes; and in 3D (F3): vision cones, beliefs vs truth
+	 *   Jobs        the job system's last frame as a timeline, one row per thread
+	 *
+	 * In the 3D view: left-click an object to select it, drag it to move it over the ground,
+	 * Delete removes it, Ctrl+D duplicates it, Tab hides the whole UI.
+	 *
+	 * Play mode (the Play button, Ctrl+P): the scene is copied, the game runs on the real scene (the
+	 * game spawns what it needs), and Stop (Ctrl+P, or EXIT GAME in the game's
+	 * main menu) copies the saved scene back, so the edited scene is exactly as it was. The same model
+	 * as Unity's Play button.
+	 *
+	 * While playing, the game has the mouse and keyboard (unless its menu is open): the cursor is
+	 * hidden and the panels are out of the way. The game's menu (Esc in ScanPass) frees the cursor,
+	 * pauses the game and brings the panels back (unless Tab has hidden them: Tab hides and shows the
+	 * editor in play mode too).
+	 */
+	class Editor
+	{
+	public:
+		void Initialize(const EditorContext& context);
+
+		/** All panels. Call between ImGuiLayer::BeginFrame and ImGuiLayer::Render. */
+		void Draw(float deltaSeconds);
+
+		/**
+		 * Selecting and dragging objects in the 3D view, plus the editor's hotkeys.
+		 * mouseOverUi / keyboardOverUi: ImGuiLayer::WantsMouse / WantsKeyboard.
+		 */
+		void HandleViewportInput(bool mouseOverUi, bool keyboardOverUi);
+
+		GameObject::Id GetSelection() const { return m_Selection; }
+		void Select(GameObject::Id id) { m_Selection = id; }
+
+		// ---- For the game's create menu (GameModule::DrawCreateMenu) ----
+		Scene& GetScene() { return *m_Context.SceneToEdit; }
+		/** Ground point for a new object: where the view's centre meets the pitch, nudged off other objects. */
+		DirectX::XMFLOAT2 FindSpawnPoint() const;
+		/** Yaw in degrees that turns an object at point to face the camera (so its front is visible). */
+		float GetYawFacingCamera(const DirectX::XMFLOAT2& point) const;
+
+		/** Puts the camera a few metres away from the object, looking at it. */
+		void FocusOn(GameObject::Id id);
+
+		/** The scene the engine starts with: a ball on the centre spot and one player from each team. */
+		void CreateStartScene();
+
+		// ---- Saving ----
+		// Paths are relative to the working directory (the project folder when started from Visual Studio).
+		static constexpr const char* kScenePath = "scenes/Main.scene.json";			// the scene: commit it with the code
+		static constexpr const char* kAutosavePath = "scenes/Main.autosave.json";	// unsaved scene changes at exit
+		static constexpr const char* kSettingsPath = "Saved/EngineSettings.json";	// per user: grass, view, camera, panels
+
+		/** Reads the settings file. App reads it before the grass starts, because its layout sizes GPU buffers. */
+		static bool ReadSettingsFile(JsonValue& out);
+		/** Applies a settings file: view options, camera, panels, grass (except the layout, fixed at start-up). */
+		void ApplySettings(const JsonValue& settings);
+		JsonValue CollectSettings() const;
+
+		bool SaveSettings();
+		bool SaveScene();
+		/** File > Save, Ctrl+S: the scene and the settings. */
+		void SaveAll();
+		/** Loads kScenePath into the scene. False (scene untouched) if there is no such file or it is broken. */
+		bool LoadScene();
+		/** Reads Saved/Benchmark.json into the benchmark's plan, if the file is there. */
+		void LoadBenchmarkPlan();
+		/** At exit: saves the settings, and a modified scene to kAutosavePath (never over the real scene file). */
+		void OnShutdown();
+		bool IsSceneModified() const { return m_SceneModified; }
+
+		// ---- Play mode ----
+		bool IsPlaying() const { return m_Playing; }
+		/**
+		 * An exported game: no panels or editor keys from now on, play starts now, and when the game asks
+		 * to stop (its Exit button) the program quits instead of going back to editing. False if the
+		 * scene cannot be played (the reason is logged).
+		 */
+		bool StartExportedGame();
+		bool IsExportedGame() const { return m_ExportedGame; }
+		bool IsPaused() const { return m_Playing && m_Paused; }
+
+		/** Play or stop at the start of the next frame (a safe point: no panel is walking the objects). */
+		void RequestTogglePlay() { m_RequestTogglePlay = true; }
+		void RequestStop() { m_RequestStop = true; }
+
+		/**
+		 * The game has the mouse and keyboard now: playing, on the HUD's Playing screen, not paused,
+		 * no free camera, and the window has the focus. The App captures the mouse and passes the
+		 * input to the game (core/Input) only then.
+		 */
+		bool IsGameInputActive() const;
+		/** Play mode with the game standing still: the Pause button, or one of the game's menus open. */
+		bool IsGameFrozen() const;
+		/** The camera is the player's eyes (play mode without "Free camera"): the App leaves it alone. */
+		bool IsGameCameraActive() const;
+
+		/**
+		 * After Scene::Update in play mode: puts the camera at the player's eye (with the scan glance)
+		 * and draws the game's HUD and menus, which may start or leave the game.
+		 * keyboardOverUi: ImGuiLayer::WantsKeyboard.
+		 */
+		void UpdateGameView(bool keyboardOverUi);
+
+		/**
+		 * Draws this frame's DebugDraw shapes over the 3D view (adding the AI debugger's own first, when
+		 * F3 has it on). After the game has updated, before ImGui renders. Also while the game has the
+		 * mouse, so the AI can be watched while playing.
+		 */
+		void DrawDebugOverlay();
+
+	private:
+		void DrawMainMenu();
+		void DrawToolbarButtons();
+		void DrawHierarchy();
+		void DrawInspector();
+		void DrawGrassPanel();
+		void DrawStats(float deltaSeconds);
+		void DrawAudioPanel();
+		void DrawAiPanel();
+		void DrawJobsPanel();
+		void DrawBenchmarkPanel();
+		void DrawHelp();
+		/** The AI debugger's 3D shapes (DebugDraw): cones, beliefs, blackboard points. */
+		void AddAiDebugShapes();
+
+		void DuplicateSelection();
+		void DeleteSelection();
+
+		void ProcessPlayRequests();
+		void EnterPlay();
+		void ExitPlay();
+		/** Why Play cannot start (no Game Manager, empty slots), or empty. */
+		std::string GetPlayProblem() const;
+		void DrawPlayToolbar();
+		/** The game has a first-person player to look through. */
+		bool HasPlayerView() const;
+
+		/** The scene that would be saved: the edited one, also while playing (then the copy taken at Play). */
+		const Scene& GetSceneToSave() const;
+		void UpdateModifiedFlag(float deltaSeconds);
+		void SetStatus(const std::string& text);
+		SerializationContext GetSerializationContext() const;
+
+		/** Ray from the camera through a pixel of the window (origin and unit direction, world space). */
+		void GetMouseRay(float pixelX, float pixelY, DirectX::XMVECTOR& origin, DirectX::XMVECTOR& direction) const;
+
+		/** The nearest object the ray hits (each mesh part tested as its bounding sphere). */
+		GameObject::Id PickObject(DirectX::FXMVECTOR origin, DirectX::FXMVECTOR direction) const;
+
+		/** Where the ray meets the ground plane z = 0, if it does (in front of the camera, within 1 km). */
+		static std::optional<DirectX::XMFLOAT2> IntersectGround(DirectX::FXMVECTOR origin, DirectX::FXMVECTOR direction);
+
+		EditorContext m_Context;
+		GameObject::Id m_Selection = GameObject::kInvalidId;
+
+		// Dragging an object over the ground with the left mouse button.
+		bool m_DragCandidate = false;		// the button went down on the selected object
+		bool m_Dragging = false;			// ... and the mouse has moved far enough to count as a drag
+		DirectX::XMFLOAT2 m_DragOffset = {};	// object position minus the ground point under the mouse
+
+		// Panel visibility (Window menu).
+		bool m_ShowHierarchy = true;
+		bool m_ShowInspector = true;
+		bool m_ShowGrass = true;
+		bool m_ShowStats = true;
+		bool m_ShowAudio = false;
+		bool m_ShowAi = false;
+		bool m_ShowJobs = false;
+		bool m_ShowBenchmark = false;
+		char m_NewShotName[64] = "My shot";
+		bool m_ShowHelp = false;
+		bool m_ShowDemo = false;
+
+		// Smoothed frame time for the stats panel.
+		float m_SmoothedFrameMs = 16.f;
+
+		// Play mode.
+		Scene m_EditSnapshot;				// the scene as it was when Play was pressed
+		bool m_Playing = false;
+		bool m_ExportedGame = false;
+
+		// ---- File > Export game... ----
+		void DrawExportDialog();
+		void RunExport();
+		bool m_OpenExportDialog = false;	// set by the menu; the popup opens outside the menu's ID scope
+		char m_ExportName[65] = {};
+		char m_ExportFolder[260] = {};
+		int m_ExportCountdown = 0;			// >0: "Exporting..." is on screen, the export runs when it reaches 0
+		GameExportResult m_ExportResult;
+		bool m_HaveExportResult = false;
+		bool m_Paused = false;
+		bool m_FreeCameraInPlay = false;
+		bool m_RequestTogglePlay = false;
+		bool m_RequestStop = false;
+		bool m_GameInputWasActive = false;
+		DirectX::XMFLOAT3 m_SavedCameraPosition = {};
+		float m_SavedCameraYaw = 0.f;
+		float m_SavedCameraPitch = 0.f;
+		float m_SavedCameraFov = 1.f;
+
+		// AI debugger: 3D shapes on/off (F3), for every agent or the selected one, and which layers.
+		bool m_AiDraw = false;
+		bool m_AiDrawAll = true;
+		bool m_AiDrawCones = true;
+		bool m_AiDrawBeliefs = true;
+		bool m_AiDrawBlackboard = true;
+
+		// Saving.
+		std::string m_SavedSceneText;		// the scene file's text as last saved or loaded, to notice changes
+		bool m_SceneModified = false;
+		float m_ModifiedCheckTimer = 0.f;
+		std::string m_StatusText;
+		float m_StatusTime = 0.f;
+	};
+}

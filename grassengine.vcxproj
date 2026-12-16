@@ -1,0 +1,231 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- The engine: a static library with no game in it (rendering, grass, scene, audio, AI, jobs, editor). ScanPass.vcxproj is the program that uses it. -->
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{7E602D1E-14FD-4BF8-9456-6E3E84464441}</ProjectGuid>
+    <RootNamespace>grassengine</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)bin\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)build\$(ProjectName)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)shaders;$(ProjectDir)external\imgui;$(ProjectDir)external\imgui\backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>_DEBUG;WIN32_LEAN_AND_MEAN;NOMINMAX;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;$(ProjectDir)shaders;$(ProjectDir)external\imgui;$(ProjectDir)external\imgui\backends;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>NDEBUG;WIN32_LEAN_AND_MEAN;NOMINMAX;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <!-- Static C++ runtime: an exported game (File > Export game...) runs without the VC++ redistributable. -->
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="src\core\Input.cpp" />
+    <ClCompile Include="src\core\JobSystem.cpp" />
+    <ClCompile Include="src\core\Json.cpp" />
+    <ClCompile Include="src\core\Log.cpp" />
+    <ClCompile Include="src\core\Window.cpp" />
+    <ClCompile Include="src\gpu\DescriptorHeap.cpp" />
+    <ClCompile Include="src\gpu\GpuDevice.cpp" />
+    <ClCompile Include="src\gpu\GpuProfiler.cpp" />
+    <ClCompile Include="src\gpu\ShaderCompiler.cpp" />
+    <ClCompile Include="src\gpu\UploadAllocator.cpp" />
+    <ClCompile Include="src\render\Camera.cpp" />
+    <ClCompile Include="src\render\DebugDraw.cpp" />
+    <ClCompile Include="src\render\GroundPass.cpp" />
+    <ClCompile Include="src\render\ShadowCascades.cpp" />
+    <ClCompile Include="src\render\ShadowPass.cpp" />
+    <ClCompile Include="src\render\SkyPass.cpp" />
+    <ClCompile Include="src\render\Mesh.cpp" />
+    <ClCompile Include="src\render\MeshLibrary.cpp" />
+    <ClCompile Include="src\render\MeshRenderer.cpp" />
+    <ClCompile Include="src\render\ObjectPass.cpp" />
+    <ClCompile Include="src\grass\GrassRenderer.cpp" />
+    <ClCompile Include="src\grass\GrassSettings.cpp" />
+    <ClCompile Include="src\scene\ComponentRegistry.cpp" />
+    <ClCompile Include="src\scene\GameObject.cpp" />
+    <ClCompile Include="src\scene\Scene.cpp" />
+    <ClCompile Include="src\scene\SceneSerializer.cpp" />
+    <ClCompile Include="src\audio\AudioSystem.cpp" />
+    <ClCompile Include="src\audio\SoundBank.cpp" />
+    <ClCompile Include="src\audio\Synth.cpp" />
+    <ClCompile Include="src\ai\Agent.cpp" />
+    <ClCompile Include="src\ai\BehaviorTree.cpp" />
+    <ClCompile Include="src\ai\Blackboard.cpp" />
+    <ClCompile Include="src\ai\Perception.cpp" />
+    <ClCompile Include="src\ai\SpatialGrid.cpp" />
+    <ClCompile Include="src\editor\ComponentInspector.cpp" />
+    <ClCompile Include="src\editor\Benchmark.cpp" />
+    <ClCompile Include="src\editor\Editor.cpp" />
+    <ClCompile Include="src\editor\GameExporter.cpp" />
+    <ClCompile Include="src\editor\PerfOverlay.cpp" />
+    <ClCompile Include="src\editor\ImGuiLayer.cpp" />
+    <ClCompile Include="src\App.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\core\Input.h" />
+    <ClInclude Include="src\core\JobSystem.h" />
+    <ClInclude Include="src\core\Json.h" />
+    <ClInclude Include="src\core\Log.h" />
+    <ClInclude Include="src\core\Timer.h" />
+    <ClInclude Include="src\core\Window.h" />
+    <ClInclude Include="src\gpu\D3D12Helpers.h" />
+    <ClInclude Include="src\gpu\DescriptorHeap.h" />
+    <ClInclude Include="src\gpu\GpuDevice.h" />
+    <ClInclude Include="src\gpu\GpuProfiler.h" />
+    <ClInclude Include="src\gpu\ShaderCompiler.h" />
+    <ClInclude Include="src\gpu\ShaderTypes.h" />
+    <ClInclude Include="src\gpu\UploadAllocator.h" />
+    <ClInclude Include="src\render\Camera.h" />
+    <ClInclude Include="src\render\DebugDraw.h" />
+    <ClInclude Include="src\render\GroundPass.h" />
+    <ClInclude Include="src\render\ShadowCascades.h" />
+    <ClInclude Include="src\render\ShadowPass.h" />
+    <ClInclude Include="src\render\ShadowSettings.h" />
+    <ClInclude Include="src\render\SkyPass.h" />
+    <ClInclude Include="src\render\SkySettings.h" />
+    <ClInclude Include="src\render\Mesh.h" />
+    <ClInclude Include="src\render\MeshLibrary.h" />
+    <ClInclude Include="src\render\MeshRenderer.h" />
+    <ClInclude Include="src\render\ObjectPass.h" />
+    <ClInclude Include="src\render\RenderOptions.h" />
+    <ClInclude Include="src\grass\GrassRenderer.h" />
+    <ClInclude Include="src\grass\GrassSettings.h" />
+    <ClInclude Include="src\scene\Component.h" />
+    <ClInclude Include="src\scene\ComponentRegistry.h" />
+    <ClInclude Include="src\scene\GameObject.h" />
+    <ClInclude Include="src\scene\Scene.h" />
+    <ClInclude Include="src\scene\SceneSerializer.h" />
+    <ClInclude Include="src\scene\Transform.h" />
+    <ClInclude Include="src\audio\AudioSystem.h" />
+    <ClInclude Include="src\audio\SoundBank.h" />
+    <ClInclude Include="src\audio\Synth.h" />
+    <ClInclude Include="src\ai\Agent.h" />
+    <ClInclude Include="src\ai\BehaviorTree.h" />
+    <ClInclude Include="src\ai\Blackboard.h" />
+    <ClInclude Include="src\ai\Perception.h" />
+    <ClInclude Include="src\ai\SpatialGrid.h" />
+    <ClInclude Include="src\editor\ComponentInspector.h" />
+    <ClInclude Include="src\editor\Benchmark.h" />
+    <ClInclude Include="src\editor\Editor.h" />
+    <ClInclude Include="src\editor\GameExporter.h" />
+    <ClInclude Include="src\editor\PerfOverlay.h" />
+    <ClInclude Include="src\editor\ImGuiLayer.h" />
+    <ClInclude Include="src\App.h" />
+    <ClInclude Include="src\GameModule.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Dear ImGui (third-party): built with its own warning level; SDL checks would turn its CRT calls into errors. -->
+    <ClCompile Include="external\imgui\imgui.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>Level3</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="external\imgui\imgui_demo.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>Level3</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="external\imgui\imgui_draw.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>Level3</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="external\imgui\imgui_tables.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>Level3</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="external\imgui\imgui_widgets.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>Level3</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="external\imgui\backends\imgui_impl_dx12.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>Level3</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="external\imgui\backends\imgui_impl_win32.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>Level3</WarningLevel>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="external\imgui\imconfig.h" />
+    <ClInclude Include="external\imgui\imgui.h" />
+    <ClInclude Include="external\imgui\imgui_internal.h" />
+    <ClInclude Include="external\imgui\backends\imgui_impl_dx12.h" />
+    <ClInclude Include="external\imgui\backends\imgui_impl_win32.h" />
+  </ItemGroup>
+  <!-- Shaders are listed as plain files: the engine compiles them at run time with DXC, Visual Studio must not. -->
+  <ItemGroup>
+    <None Include="shaders\Common.hlsli" />
+    <None Include="shaders\Ground.hlsl" />
+    <None Include="shaders\MowingStripes.hlsli" />
+    <None Include="shaders\Object.hlsl" />
+    <None Include="shaders\Shadows.hlsli" />
+    <None Include="shaders\Sky.hlsl" />
+    <None Include="shaders\ObjectShared.h" />
+    <None Include="shaders\PitchMarkings.hlsli" />
+    <None Include="shaders\RootSignatures.hlsli" />
+    <None Include="shaders\ShaderShared.h" />
+    <None Include="shaders\grass\GrassAverage.hlsli" />
+    <None Include="shaders\grass\GrassBladeShape.hlsli" />
+    <None Include="shaders\grass\GrassCommon.hlsli" />
+    <None Include="shaders\grass\GrassCull.hlsl" />
+    <None Include="shaders\grass\GrassDraw.hlsl" />
+    <None Include="shaders\grass\GrassGenerate.hlsl" />
+    <None Include="shaders\grass\GrassMemory.hlsl" />
+    <None Include="shaders\grass\GrassGenerateBlade.hlsli" />
+    <None Include="shaders\grass\GrassMesh.hlsl" />
+    <None Include="shaders\grass\GrassShared.h" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

@@ -1,0 +1,422 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="external">
+      <UniqueIdentifier>{6B714321-B0F1-5C44-8A9F-7C5A22FF3187}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="external\imgui">
+      <UniqueIdentifier>{62F44209-AD53-5647-BD66-FD617B8A7123}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="external\imgui\backends">
+      <UniqueIdentifier>{BA5DFC2B-DA34-576F-BD8B-D7564F9EB10F}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="shaders">
+      <UniqueIdentifier>{F3D565B8-FB8C-52D8-B5C8-4B91BC4FE477}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="shaders\grass">
+      <UniqueIdentifier>{9D9889B4-9F52-50EA-88A3-044D0B4784DD}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src">
+      <UniqueIdentifier>{C74AAAC0-9017-50F8-9FFA-5622234E14A9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\ai">
+      <UniqueIdentifier>{A430F107-5354-5AFE-9DA6-95A9F71CD423}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\audio">
+      <UniqueIdentifier>{CAB5F780-76DB-54F6-8512-E45CB7EA4FB3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\core">
+      <UniqueIdentifier>{6AB389EF-8DDD-5E55-A35A-448E17FD8553}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\editor">
+      <UniqueIdentifier>{A152D683-E5C4-501C-A745-FB4E9CAB2BCA}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\gpu">
+      <UniqueIdentifier>{DAD8A0D1-219F-5618-94C5-024FD4A1B256}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\grass">
+      <UniqueIdentifier>{066E4779-C4A7-5DD7-BADC-962DB769F038}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\render">
+      <UniqueIdentifier>{2D03D639-42F3-547E-9396-153D0533764B}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\scene">
+      <UniqueIdentifier>{CBDA46DA-95EA-518A-87C3-DB2BC883A30A}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="src\core\Input.cpp">
+      <Filter>src\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\core\JobSystem.cpp">
+      <Filter>src\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\core\Json.cpp">
+      <Filter>src\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\core\Log.cpp">
+      <Filter>src\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\core\Window.cpp">
+      <Filter>src\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\DescriptorHeap.cpp">
+      <Filter>src\gpu</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\GpuDevice.cpp">
+      <Filter>src\gpu</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\GpuProfiler.cpp">
+      <Filter>src\gpu</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\ShaderCompiler.cpp">
+      <Filter>src\gpu</Filter>
+    </ClCompile>
+    <ClCompile Include="src\gpu\UploadAllocator.cpp">
+      <Filter>src\gpu</Filter>
+    </ClCompile>
+    <ClCompile Include="src\render\Camera.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
+    <ClCompile Include="src\render\DebugDraw.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
+    <ClCompile Include="src\render\GroundPass.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
+    <ClCompile Include="src\render\ShadowCascades.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
+    <ClCompile Include="src\render\ShadowPass.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
+    <ClCompile Include="src\render\SkyPass.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
+    <ClCompile Include="src\render\Mesh.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
+    <ClCompile Include="src\render\MeshLibrary.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
+    <ClCompile Include="src\render\MeshRenderer.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
+    <ClCompile Include="src\render\ObjectPass.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
+    <ClCompile Include="src\grass\GrassRenderer.cpp">
+      <Filter>src\grass</Filter>
+    </ClCompile>
+    <ClCompile Include="src\grass\GrassSettings.cpp">
+      <Filter>src\grass</Filter>
+    </ClCompile>
+    <ClCompile Include="src\scene\ComponentRegistry.cpp">
+      <Filter>src\scene</Filter>
+    </ClCompile>
+    <ClCompile Include="src\scene\GameObject.cpp">
+      <Filter>src\scene</Filter>
+    </ClCompile>
+    <ClCompile Include="src\scene\Scene.cpp">
+      <Filter>src\scene</Filter>
+    </ClCompile>
+    <ClCompile Include="src\scene\SceneSerializer.cpp">
+      <Filter>src\scene</Filter>
+    </ClCompile>
+    <ClCompile Include="src\audio\AudioSystem.cpp">
+      <Filter>src\audio</Filter>
+    </ClCompile>
+    <ClCompile Include="src\audio\SoundBank.cpp">
+      <Filter>src\audio</Filter>
+    </ClCompile>
+    <ClCompile Include="src\audio\Synth.cpp">
+      <Filter>src\audio</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ai\Agent.cpp">
+      <Filter>src\ai</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ai\BehaviorTree.cpp">
+      <Filter>src\ai</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ai\Blackboard.cpp">
+      <Filter>src\ai</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ai\Perception.cpp">
+      <Filter>src\ai</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ai\SpatialGrid.cpp">
+      <Filter>src\ai</Filter>
+    </ClCompile>
+    <ClCompile Include="src\editor\ComponentInspector.cpp">
+      <Filter>src\editor</Filter>
+    </ClCompile>
+    <ClCompile Include="src\editor\Benchmark.cpp">
+      <Filter>src\editor</Filter>
+    </ClCompile>
+    <ClCompile Include="src\editor\Editor.cpp">
+      <Filter>src\editor</Filter>
+    </ClCompile>
+    <ClCompile Include="src\editor\GameExporter.cpp">
+      <Filter>src\editor</Filter>
+    </ClCompile>
+    <ClCompile Include="src\editor\PerfOverlay.cpp">
+      <Filter>src\editor</Filter>
+    </ClCompile>
+    <ClCompile Include="src\editor\ImGuiLayer.cpp">
+      <Filter>src\editor</Filter>
+    </ClCompile>
+    <ClCompile Include="src\App.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="external\imgui\imgui.cpp">
+      <Filter>external\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="external\imgui\imgui_demo.cpp">
+      <Filter>external\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="external\imgui\imgui_draw.cpp">
+      <Filter>external\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="external\imgui\imgui_tables.cpp">
+      <Filter>external\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="external\imgui\imgui_widgets.cpp">
+      <Filter>external\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="external\imgui\backends\imgui_impl_dx12.cpp">
+      <Filter>external\imgui\backends</Filter>
+    </ClCompile>
+    <ClCompile Include="external\imgui\backends\imgui_impl_win32.cpp">
+      <Filter>external\imgui\backends</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="src\core\Input.h">
+      <Filter>src\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\JobSystem.h">
+      <Filter>src\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\Json.h">
+      <Filter>src\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\Log.h">
+      <Filter>src\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\Timer.h">
+      <Filter>src\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\Window.h">
+      <Filter>src\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\D3D12Helpers.h">
+      <Filter>src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\DescriptorHeap.h">
+      <Filter>src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\GpuDevice.h">
+      <Filter>src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\GpuProfiler.h">
+      <Filter>src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\ShaderCompiler.h">
+      <Filter>src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\ShaderTypes.h">
+      <Filter>src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\gpu\UploadAllocator.h">
+      <Filter>src\gpu</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\Camera.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\DebugDraw.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\GroundPass.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\ShadowCascades.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\ShadowPass.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\ShadowSettings.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\SkyPass.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\SkySettings.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\Mesh.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\MeshLibrary.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\MeshRenderer.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\ObjectPass.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\RenderOptions.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\grass\GrassRenderer.h">
+      <Filter>src\grass</Filter>
+    </ClInclude>
+    <ClInclude Include="src\grass\GrassSettings.h">
+      <Filter>src\grass</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scene\Component.h">
+      <Filter>src\scene</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scene\ComponentRegistry.h">
+      <Filter>src\scene</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scene\GameObject.h">
+      <Filter>src\scene</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scene\Scene.h">
+      <Filter>src\scene</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scene\SceneSerializer.h">
+      <Filter>src\scene</Filter>
+    </ClInclude>
+    <ClInclude Include="src\scene\Transform.h">
+      <Filter>src\scene</Filter>
+    </ClInclude>
+    <ClInclude Include="src\audio\AudioSystem.h">
+      <Filter>src\audio</Filter>
+    </ClInclude>
+    <ClInclude Include="src\audio\SoundBank.h">
+      <Filter>src\audio</Filter>
+    </ClInclude>
+    <ClInclude Include="src\audio\Synth.h">
+      <Filter>src\audio</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ai\Agent.h">
+      <Filter>src\ai</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ai\BehaviorTree.h">
+      <Filter>src\ai</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ai\Blackboard.h">
+      <Filter>src\ai</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ai\Perception.h">
+      <Filter>src\ai</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ai\SpatialGrid.h">
+      <Filter>src\ai</Filter>
+    </ClInclude>
+    <ClInclude Include="src\editor\ComponentInspector.h">
+      <Filter>src\editor</Filter>
+    </ClInclude>
+    <ClInclude Include="src\editor\Benchmark.h">
+      <Filter>src\editor</Filter>
+    </ClInclude>
+    <ClInclude Include="src\editor\Editor.h">
+      <Filter>src\editor</Filter>
+    </ClInclude>
+    <ClInclude Include="src\editor\GameExporter.h">
+      <Filter>src\editor</Filter>
+    </ClInclude>
+    <ClInclude Include="src\editor\PerfOverlay.h">
+      <Filter>src\editor</Filter>
+    </ClInclude>
+    <ClInclude Include="src\editor\ImGuiLayer.h">
+      <Filter>src\editor</Filter>
+    </ClInclude>
+    <ClInclude Include="src\App.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="src\GameModule.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="external\imgui\imconfig.h">
+      <Filter>external\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="external\imgui\imgui.h">
+      <Filter>external\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="external\imgui\imgui_internal.h">
+      <Filter>external\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="external\imgui\backends\imgui_impl_dx12.h">
+      <Filter>external\imgui\backends</Filter>
+    </ClInclude>
+    <ClInclude Include="external\imgui\backends\imgui_impl_win32.h">
+      <Filter>external\imgui\backends</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="shaders\Common.hlsli">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\Ground.hlsl">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\MowingStripes.hlsli">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\Object.hlsl">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\Shadows.hlsli">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\Sky.hlsl">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\ObjectShared.h">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\PitchMarkings.hlsli">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\RootSignatures.hlsli">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\ShaderShared.h">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\grass\GrassAverage.hlsli">
+      <Filter>shaders\grass</Filter>
+    </None>
+    <None Include="shaders\grass\GrassBladeShape.hlsli">
+      <Filter>shaders\grass</Filter>
+    </None>
+    <None Include="shaders\grass\GrassCommon.hlsli">
+      <Filter>shaders\grass</Filter>
+    </None>
+    <None Include="shaders\grass\GrassCull.hlsl">
+      <Filter>shaders\grass</Filter>
+    </None>
+    <None Include="shaders\grass\GrassDraw.hlsl">
+      <Filter>shaders\grass</Filter>
+    </None>
+    <None Include="shaders\grass\GrassGenerate.hlsl">
+      <Filter>shaders\grass</Filter>
+    </None>
+    <None Include="shaders\grass\GrassMemory.hlsl">
+      <Filter>shaders\grass</Filter>
+    </None>
+    <None Include="shaders\grass\GrassGenerateBlade.hlsli">
+      <Filter>shaders\grass</Filter>
+    </None>
+    <None Include="shaders\grass\GrassMesh.hlsl">
+      <Filter>shaders\grass</Filter>
+    </None>
+    <None Include="shaders\grass\GrassShared.h">
+      <Filter>shaders\grass</Filter>
+    </None>
+  </ItemGroup>
+</Project>

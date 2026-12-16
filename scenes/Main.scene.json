@@ -1,0 +1,674 @@
+{
+	"version": 1,
+	"objects": [
+		{
+			"id": 1,
+			"name": "Football",
+			"active": true,
+			"transform": {
+				"position": [ -2.0220947, 2.0988674, 11 ],
+				"yaw": 0,
+				"pitch": 0,
+				"roll": 0,
+				"scale": [ 1, 1, 1 ]
+			},
+			"components": [
+				{
+					"type": "Ball",
+					"radius": 11,
+					"mass": 0.43,
+					"rollingDeceleration": 120,
+					"speedDrag": 0.3,
+					"grassFactor": 1,
+					"stopSpeed": 15,
+					"bounceRestitution": 0.58,
+					"bounceGrip": 0.85,
+					"maxHopSpeed": 150
+				},
+				{
+					"type": "Mesh Renderer",
+					"visible": true,
+					"shadow": 1,
+					"parts": [
+						{
+							"name": "Ball",
+							"mesh": "Sphere",
+							"offset": [ 0, 0, 0 ],
+							"scale": [ 11, 11, 11 ],
+							"color": [ 1, 1, 1 ],
+							"material": 1,
+							"gloss": 0.55
+						}
+					]
+				}
+			]
+		},
+		{
+			"id": 2,
+			"name": "Home Bot",
+			"active": true,
+			"transform": {
+				"position": [ -250, 0, 0 ],
+				"yaw": 0,
+				"pitch": 0,
+				"roll": 0,
+				"scale": [ 1, 1, 1 ]
+			},
+			"components": [
+				{
+					"type": "Bot",
+					"side": "Home",
+					"role": "Outfield",
+					"shirtNumber": 7,
+					"runSpeed": 700,
+					"kickStrength": 1
+				},
+				{
+					"type": "Mesh Renderer",
+					"visible": true,
+					"shadow": 1,
+					"parts": [
+						{
+							"name": "Shirt",
+							"mesh": "FigTorso",
+							"offset": [ 0, 0, 122 ],
+							"scale": [ 0.65, 1.12, 1 ],
+							"color": [ 0.5, 0.03, 0.03 ],
+							"material": 0,
+							"gloss": 0.15
+						},
+						{
+							"name": "Shorts",
+							"mesh": "FigPelvis",
+							"offset": [ 0, 0, 93 ],
+							"scale": [ 0.8, 1.15, 1 ],
+							"color": [ 0.8, 0.8, 0.8 ],
+							"material": 0,
+							"gloss": 0.1
+						},
+						{
+							"name": "Neck",
+							"mesh": "FigNeck",
+							"offset": [ 0, 0, 153 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.5, 0.3, 0.19 ],
+							"material": 0,
+							"gloss": 0.25
+						},
+						{
+							"name": "Head",
+							"mesh": "Sphere",
+							"offset": [ 0, 0, 166 ],
+							"scale": [ 11, 10.45, 11.88 ],
+							"color": [ 0.5, 0.3, 0.19 ],
+							"material": 0,
+							"gloss": 0.25
+						},
+						{
+							"name": "Visor",
+							"mesh": "Box",
+							"offset": [ 8.8, 0, 168 ],
+							"scale": [ 2.5, 7, 1.8 ],
+							"color": [ 0.02, 0.02, 0.025 ],
+							"material": 0,
+							"gloss": 0.8
+						},
+						{
+							"name": "SleeveL",
+							"mesh": "FigUpperArm",
+							"offset": [ 0, -22.948423, 129.13625 ],
+							"scale": [ 1, 1, 1 ],
+							"rotation": [ -8, -0, 0 ],
+							"color": [ 0.5, 0.03, 0.03 ],
+							"material": 0,
+							"gloss": 0.15
+						},
+						{
+							"name": "ForearmL",
+							"mesh": "FigForearm",
+							"offset": [ 2.321436, -26.775684, 102.10697 ],
+							"scale": [ 1, 1, 1 ],
+							"rotation": [ -8, -10, 0 ],
+							"color": [ 0.5, 0.3, 0.19 ],
+							"material": 0,
+							"gloss": 0.25
+						},
+						{
+							"name": "ThighL",
+							"mesh": "FigThigh",
+							"offset": [ 0, -9.5, 70.5 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 1, 1, 1 ],
+							"material": 0,
+							"gloss": 0.25
+						},
+						{
+							"name": "SockL",
+							"mesh": "FigShin",
+							"offset": [ 0, -9.5, 28 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.5, 0.03, 0.03 ],
+							"material": 0,
+							"gloss": 0.1
+						},
+						{
+							"name": "BootL",
+							"mesh": "Box",
+							"offset": [ 4, -9.5, 4 ],
+							"scale": [ 11, 4.5, 4 ],
+							"color": [ 0.03, 0.03, 0.035 ],
+							"material": 0,
+							"gloss": 0.6
+						},
+						{
+							"name": "SleeveR",
+							"mesh": "FigUpperArm",
+							"offset": [ 0, 22.948423, 129.13625 ],
+							"scale": [ 1, 1, 1 ],
+							"rotation": [ 8, -0, 0 ],
+							"color": [ 0.5, 0.03, 0.03 ],
+							"material": 0,
+							"gloss": 0.15
+						},
+						{
+							"name": "ForearmR",
+							"mesh": "FigForearm",
+							"offset": [ 2.321436, 26.775684, 102.10697 ],
+							"scale": [ 1, 1, 1 ],
+							"rotation": [ 8, -10, 0 ],
+							"color": [ 0.5, 0.3, 0.19 ],
+							"material": 0,
+							"gloss": 0.25
+						},
+						{
+							"name": "ThighR",
+							"mesh": "FigThigh",
+							"offset": [ 0, 9.5, 70.5 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 1, 1, 1 ],
+							"material": 0,
+							"gloss": 0.25
+						},
+						{
+							"name": "SockR",
+							"mesh": "FigShin",
+							"offset": [ 0, 9.5, 28 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.5, 0.03, 0.03 ],
+							"material": 0,
+							"gloss": 0.1
+						},
+						{
+							"name": "BootR",
+							"mesh": "Box",
+							"offset": [ 4, 9.5, 4 ],
+							"scale": [ 11, 4.5, 4 ],
+							"color": [ 0.03, 0.03, 0.035 ],
+							"material": 0,
+							"gloss": 0.6
+						}
+					]
+				}
+			]
+		},
+		{
+			"id": 3,
+			"name": "Away Bot",
+			"active": true,
+			"transform": {
+				"position": [ 250, 0, 0 ],
+				"yaw": 180,
+				"pitch": 0,
+				"roll": 0,
+				"scale": [ 1, 1, 1 ]
+			},
+			"components": [
+				{
+					"type": "Bot",
+					"side": "Away",
+					"role": "Outfield",
+					"shirtNumber": 7,
+					"runSpeed": 700,
+					"kickStrength": 1
+				},
+				{
+					"type": "Mesh Renderer",
+					"visible": true,
+					"shadow": 1,
+					"parts": [
+						{
+							"name": "Shirt",
+							"mesh": "FigTorso",
+							"offset": [ 0, 0, 122 ],
+							"scale": [ 0.65, 1.12, 1 ],
+							"color": [ 0.04, 0.1, 0.45 ],
+							"material": 0,
+							"gloss": 0.15
+						},
+						{
+							"name": "Shorts",
+							"mesh": "FigPelvis",
+							"offset": [ 0, 0, 93 ],
+							"scale": [ 0.8, 1.15, 1 ],
+							"color": [ 0.03, 0.03, 0.06 ],
+							"material": 0,
+							"gloss": 0.1
+						},
+						{
+							"name": "Neck",
+							"mesh": "FigNeck",
+							"offset": [ 0, 0, 153 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.5, 0.3, 0.19 ],
+							"material": 0,
+							"gloss": 0.25
+						},
+						{
+							"name": "Head",
+							"mesh": "Sphere",
+							"offset": [ 0, 0, 166 ],
+							"scale": [ 11, 10.45, 11.88 ],
+							"color": [ 0.5, 0.3, 0.19 ],
+							"material": 0,
+							"gloss": 0.25
+						},
+						{
+							"name": "Visor",
+							"mesh": "Box",
+							"offset": [ 8.8, 0, 168 ],
+							"scale": [ 2.5, 7, 1.8 ],
+							"color": [ 0.02, 0.02, 0.025 ],
+							"material": 0,
+							"gloss": 0.8
+						},
+						{
+							"name": "SleeveL",
+							"mesh": "FigUpperArm",
+							"offset": [ 0, -22.948423, 129.13625 ],
+							"scale": [ 1, 1, 1 ],
+							"rotation": [ -8, -0, 0 ],
+							"color": [ 0.04, 0.1, 0.45 ],
+							"material": 0,
+							"gloss": 0.15
+						},
+						{
+							"name": "ForearmL",
+							"mesh": "FigForearm",
+							"offset": [ 2.321436, -26.775684, 102.10697 ],
+							"scale": [ 1, 1, 1 ],
+							"rotation": [ -8, -10, 0 ],
+							"color": [ 0.5, 0.3, 0.19 ],
+							"material": 0,
+							"gloss": 0.25
+						},
+						{
+							"name": "ThighL",
+							"mesh": "FigThigh",
+							"offset": [ 0, -9.5, 70.5 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.029556833, 0.029556833, 0.05951124 ],
+							"material": 0,
+							"gloss": 0.25
+						},
+						{
+							"name": "SockL",
+							"mesh": "FigShin",
+							"offset": [ 0, -9.5, 28 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.04, 0.1, 0.45 ],
+							"material": 0,
+							"gloss": 0.1
+						},
+						{
+							"name": "BootL",
+							"mesh": "Box",
+							"offset": [ 4, -9.5, 4 ],
+							"scale": [ 11, 4.5, 4 ],
+							"color": [ 0.03, 0.03, 0.035 ],
+							"material": 0,
+							"gloss": 0.6
+						},
+						{
+							"name": "SleeveR",
+							"mesh": "FigUpperArm",
+							"offset": [ 0, 22.948423, 129.13625 ],
+							"scale": [ 1, 1, 1 ],
+							"rotation": [ 8, -0, 0 ],
+							"color": [ 0.04, 0.1, 0.45 ],
+							"material": 0,
+							"gloss": 0.15
+						},
+						{
+							"name": "ForearmR",
+							"mesh": "FigForearm",
+							"offset": [ 2.321436, 26.775684, 102.10697 ],
+							"scale": [ 1, 1, 1 ],
+							"rotation": [ 8, -10, 0 ],
+							"color": [ 0.5, 0.3, 0.19 ],
+							"material": 0,
+							"gloss": 0.25
+						},
+						{
+							"name": "ThighR",
+							"mesh": "FigThigh",
+							"offset": [ 0, 9.5, 70.5 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.029556833, 0.029556833, 0.05951124 ],
+							"material": 0,
+							"gloss": 0.25
+						},
+						{
+							"name": "SockR",
+							"mesh": "FigShin",
+							"offset": [ 0, 9.5, 28 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.04, 0.1, 0.45 ],
+							"material": 0,
+							"gloss": 0.1
+						},
+						{
+							"name": "BootR",
+							"mesh": "Box",
+							"offset": [ 4, 9.5, 4 ],
+							"scale": [ 11, 4.5, 4 ],
+							"color": [ 0.03, 0.03, 0.035 ],
+							"material": 0,
+							"gloss": 0.6
+						}
+					]
+				}
+			]
+		},
+		{
+			"id": 4,
+			"name": "Stand",
+			"active": true,
+			"transform": {
+				"position": [ 0, -4100, 0 ],
+				"yaw": 90,
+				"pitch": 0,
+				"roll": 0,
+				"scale": [ 1, 1, 1 ]
+			},
+			"components": [
+				{
+					"type": "Mesh Renderer",
+					"visible": true,
+					"shadow": 2,
+					"parts": [
+						{
+							"name": "Concrete",
+							"mesh": "StandConcrete",
+							"offset": [ 0, 0, 0 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.3, 0.29, 0.27 ],
+							"material": 0,
+							"gloss": 0.05
+						},
+						{
+							"name": "Aisle steps",
+							"mesh": "StandSteps",
+							"offset": [ 0, 0, 0 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.45, 0.44, 0.4 ],
+							"material": 0,
+							"gloss": 0.05
+						},
+						{
+							"name": "Seats",
+							"mesh": "StandSeats",
+							"offset": [ 0, 0, 0 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.42, 0.03, 0.03 ],
+							"material": 0,
+							"gloss": 0.4
+						},
+						{
+							"name": "Ends",
+							"mesh": "StandEnds",
+							"offset": [ 0, 0, 0 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.3, 0.29, 0.27 ],
+							"material": 0,
+							"gloss": 0.05
+						}
+					]
+				}
+			]
+		},
+		{
+			"id": 5,
+			"name": "Stand 2",
+			"active": true,
+			"transform": {
+				"position": [ 0, 4100, 0 ],
+				"yaw": -90,
+				"pitch": 0,
+				"roll": 0,
+				"scale": [ 1, 1, 1 ]
+			},
+			"components": [
+				{
+					"type": "Mesh Renderer",
+					"visible": true,
+					"shadow": 2,
+					"parts": [
+						{
+							"name": "Concrete",
+							"mesh": "StandConcrete",
+							"offset": [ 0, 0, 0 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.3, 0.29, 0.27 ],
+							"material": 0,
+							"gloss": 0.05
+						},
+						{
+							"name": "Aisle steps",
+							"mesh": "StandSteps",
+							"offset": [ 0, 0, 0 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.45, 0.44, 0.4 ],
+							"material": 0,
+							"gloss": 0.05
+						},
+						{
+							"name": "Seats",
+							"mesh": "StandSeats",
+							"offset": [ 0, 0, 0 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.03, 0.08, 0.4 ],
+							"material": 0,
+							"gloss": 0.4
+						},
+						{
+							"name": "Ends",
+							"mesh": "StandEnds",
+							"offset": [ 0, 0, 0 ],
+							"scale": [ 1, 1, 1 ],
+							"color": [ 0.3, 0.29, 0.27 ],
+							"material": 0,
+							"gloss": 0.05
+						}
+					]
+				}
+			]
+		},
+		{
+			"id": 6,
+			"name": "Dead Zone",
+			"active": true,
+			"transform": {
+				"position": [ -6500, 0, 0 ],
+				"yaw": 0,
+				"pitch": 0,
+				"roll": 0,
+				"scale": [ 1, 1, 1 ]
+			},
+			"components": [
+				{
+					"type": "Dead Zone",
+					"speed": 500,
+					"startDistance": 2000,
+					"wallHeight": 120,
+					"wallWidth": 30000
+				},
+				{
+					"type": "Mesh Renderer",
+					"visible": true,
+					"shadow": 1,
+					"parts": [
+						{
+							"name": "Wall",
+							"mesh": "Box",
+							"offset": [ 0, 0, 60 ],
+							"scale": [ 6, 15000, 60 ],
+							"color": [ 0.55, 0.015, 0.01 ],
+							"material": 0,
+							"gloss": 0.3
+						}
+					]
+				}
+			]
+		},
+		{
+			"id": 7,
+			"name": "Game Manager",
+			"active": true,
+			"transform": {
+				"position": [ 0, 0, 0 ],
+				"yaw": 0,
+				"pitch": 0,
+				"roll": 0,
+				"scale": [ 1, 1, 1 ]
+			},
+			"components": [
+				{
+					"type": "Game Manager",
+					"ball": 1,
+					"friendlyBotTemplate": 3,
+					"enemyBotTemplate": 2,
+					"deadZone": 6,
+					"ballsPerLevel": 10,
+					"numLevels": 5,
+					"numLives": 3,
+					"startLevel": 5,
+					"hideSceneBots": true,
+					"startInMenu": true,
+					"decisionTimeStart": 3,
+					"decisionTimeMid": 2,
+					"decisionTimeMin": 1,
+					"clockShrinkStartPass": 40,
+					"clockMidPass": 100,
+					"clockMinPass": 200,
+					"numTeammates": 6,
+					"numOpponents": 5,
+					"minPassDistance": 2230,
+					"maxPassDistance": 2600,
+					"spreadHalfAngle": 180,
+					"zoneLayout": true,
+					"zoneFrontAngle": 35,
+					"zoneMiddleAngle": 90,
+					"zoneBackAngle": 145,
+					"zoneHalfWidth": 15,
+					"minBotSpacing": 500,
+					"tightMarkDistance": 200,
+					"looseMarkDistance": 750,
+					"friendlySpeed": 260,
+					"enemySpeed": 300,
+					"speedGainPerLevel": 0.15,
+					"maxSpeedScale": 2,
+					"friendlyReach": 150,
+					"friendlyReachStanding": 220,
+					"enemyReach": 130,
+					"holdTime": 0.7,
+					"closeDownSpeedScale": 1.8,
+					"returnPassSpeedByLevel": [
+						1,
+						1.5,
+						1.5,
+						2,
+						2.3
+					],
+					"aiLevels": [
+						{
+							"reactionTime": 0.45,
+							"visionHalfAngle": 55,
+							"shoulderCheckInterval": 3,
+							"readTheEyes": 0,
+							"interceptRange": 600,
+							"getOpenRadius": 250
+						},
+						{
+							"reactionTime": 0.35,
+							"visionHalfAngle": 60,
+							"shoulderCheckInterval": 2.4,
+							"readTheEyes": 0.25,
+							"interceptRange": 650,
+							"getOpenRadius": 300
+						},
+						{
+							"reactionTime": 0.28,
+							"visionHalfAngle": 70,
+							"shoulderCheckInterval": 1.8,
+							"readTheEyes": 0.5,
+							"interceptRange": 700,
+							"getOpenRadius": 350
+						},
+						{
+							"reactionTime": 0.22,
+							"visionHalfAngle": 80,
+							"shoulderCheckInterval": 1.3,
+							"readTheEyes": 0.7,
+							"interceptRange": 750,
+							"getOpenRadius": 400
+						},
+						{
+							"reactionTime": 0.16,
+							"visionHalfAngle": 90,
+							"shoulderCheckInterval": 0.9,
+							"readTheEyes": 0.9,
+							"interceptRange": 800,
+							"getOpenRadius": 450
+						}
+					],
+					"thinkInParallel": true,
+					"randomSeed": 0,
+					"scanAngle": 80,
+					"scanSpeed": 14,
+					"eyeHeight": 165,
+					"holdDistance": 60,
+					"botTypes": true,
+					"tackles": {
+						"enabled": true,
+						"fromLevel": 2,
+						"byType": [
+							true,
+							true,
+							true,
+							true
+						],
+						"chance": 0.6,
+						"fakeChance": 0.25,
+						"onReceiveDistance": 350,
+						"receiveWindow": 0.6,
+						"closeDistance": 220,
+						"windUp": 0.55,
+						"windUpHardest": 0.38,
+						"lungeTime": 0.22,
+						"lungeDistance": 230,
+						"reach": 70,
+						"recovery": 0.9,
+						"cooldown": 2.5,
+						"needsToSee": true
+					},
+					"endlessSpreadHalfAngle": 70,
+					"endlessZoneLayout": false,
+					"endlessMinZoneGap": 800,
+					"endlessStands": true,
+					"standsAhead": 120000,
+					"standsBehind": 8000
+				}
+			]
+		}
+	]
+}
