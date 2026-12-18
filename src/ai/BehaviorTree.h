@@ -12,6 +12,7 @@
 namespace ge::ai
 {
 	class Agent;
+	class NodeLibrary;
 	class TickContext;
 
 	/** What a node reports when it is ticked. */
@@ -51,8 +52,21 @@ namespace ge::ai
 		uint16_t Depth = 0;
 		ConditionFunction Condition;	// Condition, If
 		ActionFunction Action;			// Action
+		std::string Function;			// Condition, If, Action: the function's name in a NodeLibrary (empty
+										// when the tree was built from a function directly)
 		float Seconds = 0.f;			// Cooldown
 	};
+
+	/** Composites take any number of children, decorators exactly one, leaves none. */
+	bool IsComposite(NodeKind kind);
+	bool IsDecorator(NodeKind kind);
+	bool IsLeaf(NodeKind kind);
+	/** Condition and If call a condition function, Action an action function, the rest none. */
+	bool UsesCondition(NodeKind kind);
+	bool UsesAction(NodeKind kind);
+	/** "Selector", "Sequence", ... (the names in tree files). */
+	const char* ToString(NodeKind kind);
+	bool ParseNodeKind(const std::string& text, NodeKind& out);
 
 	/** One agent's state for one node: the tree is shared, this is per agent. */
 	struct NodeState
@@ -118,11 +132,17 @@ namespace ge::ai
 	 *
 	 * Composites and decorators open a scope that End() closes; leaves do not. Decorators take exactly
 	 * one child.
+	 *
+	 * With a NodeLibrary the functions can be given by their registered names, which the nodes keep, so
+	 * the tree can be shown, edited and saved as data (TreeAsset):
+	 *
+	 *   TreeBuilder b("Opponent", &library);
+	 *   b.Condition("Pass coming", "HasSeenPassComing");
 	 */
 	class TreeBuilder
 	{
 	public:
-		explicit TreeBuilder(std::string treeName);
+		explicit TreeBuilder(std::string treeName, const NodeLibrary* library = nullptr);
 
 		TreeBuilder& Selector(std::string name);
 		TreeBuilder& Sequence(std::string name);
@@ -133,16 +153,25 @@ namespace ge::ai
 		TreeBuilder& Cooldown(std::string name, float seconds);
 		TreeBuilder& Condition(std::string name, ConditionFunction condition);
 		TreeBuilder& Action(std::string name, ActionFunction action);
+		/** By name, from the library given to the constructor (an unknown name breaks the build). */
+		TreeBuilder& If(std::string name, const char* function);
+		TreeBuilder& Condition(std::string name, const char* function);
+		TreeBuilder& Action(std::string name, const char* function);
 		TreeBuilder& End();
 
-		/** The finished tree. Asserts (returns null) if a scope is still open or a decorator has no child. */
+		/** The finished tree; null if a scope is still open, a decorator has no child, or a name is unknown. */
 		std::unique_ptr<BehaviorTree> Build();
+		/** Why Build returned null (empty when it did not). */
+		const std::string& GetError() const { return m_Error; }
 
 	private:
 		uint16_t Add(NodeKind kind, std::string name);
+		void Fail(std::string why);
 		std::unique_ptr<BehaviorTree> m_Tree;
+		const NodeLibrary* m_Library = nullptr;
 		std::vector<uint16_t> m_Open;	// composites and decorators still taking children
 		bool m_Broken = false;
+		std::string m_Error;
 	};
 
 	/** What a node's functions get: the agent, its blackboard, the time, and the world it thinks about. */

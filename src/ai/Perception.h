@@ -1,6 +1,7 @@
 #pragma once
 
 #include <DirectXMath.h>
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <vector>
@@ -58,6 +59,16 @@ namespace ge::ai
 		float VisionRange = 5000.f;		// cm
 		float NearSenseRadius = 200.f;	// cm: sensed in any direction this close (hearing, feeling)
 		float ReactionTime = 0.25f;		// seconds: how far in the past the agent sees
+		float PredictFor = 0.f;			// seconds: how far ahead Guess() carries on the way it saw something moving (0: where last seen)
+		float TrailInterval = 0.1f;		// seconds between the sightings it remembers (KnownStimulus::Trail)
+		float TrailWindow = 0.5f;		// seconds of sightings its direction is read from
+	};
+
+	/** One remembered sighting: where something was, as the agent saw it, and when (its own clock). */
+	struct Sighting
+	{
+		double Time = 0.0;
+		DirectX::XMFLOAT3 Position = {};
 	};
 
 	/** What an agent believes about one stimulus. Not the truth: what it saw, when it last saw it. */
@@ -70,6 +81,16 @@ namespace ge::ai
 		float Yaw = 0.f;
 		double LastSeenTime = -1.0e9;		// when (the agent's own clock) it was last in view
 		bool Visible = false;				// in view right now (in the delayed picture)
+
+		// The memory: a sighting every TrailInterval while it is in view, newest last. Only what the agent
+		// saw: nothing is added while it looks elsewhere. Its direction comes from these (EstimateVelocity).
+		static constexpr int kTrailLength = 8;
+		std::array<Sighting, kTrailLength> Trail = {};
+		int TrailCount = 0;
+		// The last time it came back into view after being lost (out of view for kLostAfter or more): how far
+		// off the guess was, and how far "where it was last seen" was (cm; -1 before the first time).
+		float GuessWasOff = -1.f;
+		float LastSeenWasOff = -1.f;
 	};
 
 	/**
@@ -95,6 +116,24 @@ namespace ge::ai
 		float GetAge(uint32_t id, double now) const;
 		/** Where it would be now if it kept going as last seen (dead reckoning), for at most maxExtrapolation seconds. */
 		DirectX::XMFLOAT3 Predict(uint32_t id, double now, float maxExtrapolation) const;
+
+		/**
+		 * Its direction and speed (cm/s) as read from the remembered sightings of the last TrailWindow
+		 * (a straight-line fit, so one odd step does not swing it). False with fewer than two: one look
+		 * that short shows where it is, not where it is going.
+		 */
+		bool EstimateVelocity(uint32_t id, DirectX::XMFLOAT3& velocity, int* samples = nullptr) const;
+		/**
+		 * Where the agent guesses it is now: last seen, carried on the way the sightings show it going, for
+		 * at most PredictFor seconds (counting the reaction time: even what it watches it sees late). With
+		 * PredictFor 0, or no direction yet, exactly where it was last seen.
+		 */
+		DirectX::XMFLOAT3 Guess(uint32_t id, double now) const;
+		/** How far (cm) it could have gone since it was last seen, at the speed it was seen going: how unsure the agent is. */
+		float GetUncertainty(uint32_t id, double now) const;
+
+		/** Out of view this long, then seen again, counts as lost and found (GuessWasOff). */
+		static constexpr float kLostAfter = 0.25f;
 
 		/** Is a point in view (cone or near sense) of the eye looking that way? */
 		bool CanSee(const DirectX::XMFLOAT3& eye, float lookYaw, const DirectX::XMFLOAT3& point) const;

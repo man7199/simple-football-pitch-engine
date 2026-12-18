@@ -19,6 +19,7 @@ namespace ge
 		WindLoop,		// ambience; follows the grass's wind strength
 		Scuff,			// studs dug into the grass: a tackle's wind-up
 		Tackle,			// a tackle landing: a boot through the ball and a body
+		Footstep,		// a footfall on grass: an opponent creeping up behind you
 		Count
 	};
 

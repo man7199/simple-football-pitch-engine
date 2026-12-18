@@ -19,3 +19,5 @@ Saved/
 *.tmp
 # File > Export game output (a built game, not source)
 Export/
+# vcpkg packages (installed from vcpkg.json at build time)
+vcpkg_installed/

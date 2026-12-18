@@ -4,6 +4,7 @@
 #include "ai/Agent.h"
 #include "audio/AudioSystem.h"
 #include "core/JobSystem.h"
+#include "core/Json.h"
 #include "core/Log.h"
 #include "editor/Benchmark.h"
 #include "editor/PerfOverlay.h"
@@ -213,7 +214,7 @@ namespace ge
 		GE_LOG("%s", text.c_str());
 	}
 
-	bool Editor::ReadSettingsFile(JsonValue& out)
+	bool Editor::ReadSettingsFile(Json& out)
 	{
 		std::string error;
 		if (!LoadJsonFile(kSettingsPath, out, error))
@@ -227,13 +228,13 @@ namespace ge
 		return true;
 	}
 
-	JsonValue Editor::CollectSettings() const
+	Json Editor::CollectSettings() const
 	{
-		JsonValue root = JsonValue::Object();
+		Json root = Json::object();
 		root["version"] = 1;
 
 		const RenderOptions& options = *m_Context.Options;
-		JsonValue view = JsonValue::Object();
+		Json view = Json::object();
 		view["vsync"] = options.VSync;
 		view["debugMode"] = options.DebugMode;
 		view["showUi"] = options.ShowUi;
@@ -243,7 +244,7 @@ namespace ge
 		root["view"] = std::move(view);
 
 		const SkySettings& sky = options.Sky;
-		JsonValue skyJson = JsonValue::Object();
+		Json skyJson = Json::object();
 		skyJson["sunElevation"] = sky.SunElevation;
 		skyJson["sunAzimuth"] = sky.SunAzimuth;
 		skyJson["sunAhead"] = sky.SunAhead;
@@ -256,7 +257,7 @@ namespace ge
 		root["sky"] = std::move(skyJson);
 
 		const ShadowSettings& shadows = options.Shadows;
-		JsonValue shadowJson = JsonValue::Object();
+		Json shadowJson = Json::object();
 		shadowJson["enabled"] = shadows.Enabled;
 		shadowJson["objectsCast"] = shadows.ObjectsCast;
 		shadowJson["sceneryCast"] = shadows.SceneryCast;
@@ -275,19 +276,20 @@ namespace ge
 		// The editor camera (while playing, the one saved at Play: the game moves the camera).
 		const Camera& camera = *m_Context.ViewCamera;
 		const XMFLOAT3 position = m_Playing ? m_SavedCameraPosition : camera.GetPosition();
-		JsonValue cameraJson = JsonValue::Object();
+		Json cameraJson = Json::object();
 		cameraJson["position"] = MakeVector(position.x, position.y, position.z);
 		cameraJson["yaw"] = m_Playing ? m_SavedCameraYaw : camera.GetYaw();
 		cameraJson["pitch"] = m_Playing ? m_SavedCameraPitch : camera.GetPitch();
 		root["camera"] = std::move(cameraJson);
 
-		JsonValue panels = JsonValue::Object();
+		Json panels = Json::object();
 		panels["hierarchy"] = m_ShowHierarchy;
 		panels["inspector"] = m_ShowInspector;
 		panels["grass"] = m_ShowGrass;
 		panels["stats"] = m_ShowStats;
 		panels["audio"] = m_ShowAudio;
 		panels["ai"] = m_ShowAi;
+		panels["treeEditor"] = m_ShowTreeEditor;
 		panels["jobs"] = m_ShowJobs;
 		panels["benchmark"] = m_ShowBenchmark;
 		panels["aiDraw"] = m_AiDraw;
@@ -295,7 +297,7 @@ namespace ge
 
 		if (const AudioSystem* audio = m_Context.Audio)
 		{
-			JsonValue audioJson = JsonValue::Object();
+			Json audioJson = Json::object();
 			audioJson["master"] = audio->MasterVolume;
 			audioJson["effects"] = audio->BusVolume[(size_t)SoundBus::Effects];
 			audioJson["ambience"] = audio->BusVolume[(size_t)SoundBus::Ambience];
@@ -305,7 +307,7 @@ namespace ge
 		}
 
 		const GrassRenderer& grass = *m_Context.Grass;
-		JsonValue grassJson = JsonValue::Object();
+		Json grassJson = Json::object();
 		grass.GetSettings().Save(grassJson);
 		root["grass"] = std::move(grassJson);
 		root["grassEnabled"] = grass.IsEnabled();
@@ -313,10 +315,10 @@ namespace ge
 		return root;
 	}
 
-	void Editor::ApplySettings(const JsonValue& settings)
+	void Editor::ApplySettings(const Json& settings)
 	{
 		RenderOptions& options = *m_Context.Options;
-		const JsonValue& view = settings.Get("view");
+		const Json& view = JsonGet(settings, "view");
 		ReadField(view, "vsync", options.VSync);
 		ReadField(view, "debugMode", options.DebugMode);
 		options.DebugMode = std::min(options.DebugMode, (uint32_t)DEBUG_MODE_COUNT - 1);
@@ -328,19 +330,19 @@ namespace ge
 		options.PerfOverlayScale = std::clamp(options.PerfOverlayScale, 0.75f, 2.5f);
 
 		SkySettings& sky = options.Sky;
-		const JsonValue& skyJson = settings.Get("sky");
+		const Json& skyJson = JsonGet(settings, "sky");
 		ReadField(skyJson, "sunElevation", sky.SunElevation);
 		ReadField(skyJson, "sunAzimuth", sky.SunAzimuth);
 		ReadField(skyJson, "sunAhead", sky.SunAhead);
 		ReadField(skyJson, "sunAheadSide", sky.SunAheadSide);
 		ReadField(skyJson, "sunAheadElevation", sky.SunAheadElevation);
-		ReadVector(skyJson.Get("zenithColor"), sky.ZenithColor, 3);
-		ReadVector(skyJson.Get("horizonColor"), sky.HorizonColor, 3);
+		ReadVector(JsonGet(skyJson, "zenithColor"), sky.ZenithColor, 3);
+		ReadVector(JsonGet(skyJson, "horizonColor"), sky.HorizonColor, 3);
 		ReadField(skyJson, "sunDiscRadius", sky.SunDiscRadius);
 		ReadField(skyJson, "sunDiscBrightness", sky.SunDiscBrightness);
 
 		ShadowSettings& shadows = options.Shadows;
-		const JsonValue& shadowJson = settings.Get("shadows");
+		const Json& shadowJson = JsonGet(settings, "shadows");
 		ReadField(shadowJson, "enabled", shadows.Enabled);
 		ReadField(shadowJson, "objectsCast", shadows.ObjectsCast);
 		ReadField(shadowJson, "sceneryCast", shadows.SceneryCast);
@@ -356,30 +358,31 @@ namespace ge
 		ReadField(shadowJson, "normalBias", shadows.NormalBias);
 		shadows.Validate();
 
-		const JsonValue& cameraJson = settings.Get("camera");
-		if (cameraJson.IsObject())
+		const Json& cameraJson = JsonGet(settings, "camera");
+		if (cameraJson.is_object())
 		{
 			Camera& camera = *m_Context.ViewCamera;
 			XMFLOAT3 position = camera.GetPosition();
-			ReadVector(cameraJson.Get("position"), &position.x, 3);
+			ReadVector(JsonGet(cameraJson, "position"), &position.x, 3);
 			camera.SetPosition(position);
-			camera.SetRotation(cameraJson.Get("yaw").AsFloat(camera.GetYaw()), cameraJson.Get("pitch").AsFloat(camera.GetPitch()));
+			camera.SetRotation(JsonFloat(JsonGet(cameraJson, "yaw"), camera.GetYaw()), JsonFloat(JsonGet(cameraJson, "pitch"), camera.GetPitch()));
 		}
 
-		const JsonValue& panels = settings.Get("panels");
+		const Json& panels = JsonGet(settings, "panels");
 		ReadField(panels, "hierarchy", m_ShowHierarchy);
 		ReadField(panels, "inspector", m_ShowInspector);
 		ReadField(panels, "grass", m_ShowGrass);
 		ReadField(panels, "stats", m_ShowStats);
 		ReadField(panels, "audio", m_ShowAudio);
 		ReadField(panels, "ai", m_ShowAi);
+		ReadField(panels, "treeEditor", m_ShowTreeEditor);
 		ReadField(panels, "jobs", m_ShowJobs);
 		ReadField(panels, "benchmark", m_ShowBenchmark);
 		ReadField(panels, "aiDraw", m_AiDraw);
 
 		if (AudioSystem* audio = m_Context.Audio)
 		{
-			const JsonValue& audioJson = settings.Get("audio");
+			const Json& audioJson = JsonGet(settings, "audio");
 			ReadField(audioJson, "master", audio->MasterVolume);
 			ReadField(audioJson, "effects", audio->BusVolume[(size_t)SoundBus::Effects]);
 			ReadField(audioJson, "ambience", audio->BusVolume[(size_t)SoundBus::Ambience]);
@@ -396,7 +399,7 @@ namespace ge
 		GrassRenderer& grass = *m_Context.Grass;
 		GrassSettings& grassSettings = grass.EditSettings();
 		const GrassSettings layout = grassSettings;
-		grassSettings.Load(settings.Get("grass"));
+		grassSettings.Load(JsonGet(settings, "grass"));
 		grassSettings.FieldSizeX = layout.FieldSizeX;
 		grassSettings.FieldSizeY = layout.FieldSizeY;
 		grassSettings.TileSize = layout.TileSize;
@@ -422,7 +425,7 @@ namespace ge
 
 	bool Editor::SaveScene()
 	{
-		const JsonValue json = SceneSerializer::Save(GetSceneToSave(), GetSerializationContext());
+		const Json json = SceneSerializer::Save(GetSceneToSave(), GetSerializationContext());
 		if (!SaveJsonFile(kScenePath, json))
 		{
 			return false;
@@ -448,7 +451,7 @@ namespace ge
 
 	bool Editor::LoadScene()
 	{
-		JsonValue json;
+		Json json;
 		std::string error;
 		if (!LoadJsonFile(kScenePath, json, error))
 		{
@@ -497,7 +500,7 @@ namespace ge
 		UpdateModifiedFlag(0.f);
 		if (m_SceneModified)
 		{
-			const JsonValue json = SceneSerializer::Save(GetSceneToSave(), GetSerializationContext());
+			const Json json = SceneSerializer::Save(GetSceneToSave(), GetSerializationContext());
 			if (SaveJsonFile(kAutosavePath, json))
 			{
 				GE_LOG("The scene had unsaved changes: kept in %s (rename it to %s to use it)", kAutosavePath, kScenePath);
@@ -1025,6 +1028,10 @@ namespace ge
 		{
 			DrawAiPanel();
 		}
+		if (m_ShowTreeEditor)
+		{
+			m_TreeEditor.Draw(&m_ShowTreeEditor);
+		}
 		if (m_ShowJobs)
 		{
 			DrawJobsPanel();
@@ -1259,6 +1266,7 @@ namespace ge
 			ImGui::MenuItem("Stats", nullptr, &m_ShowStats);
 			ImGui::MenuItem("Audio", nullptr, &m_ShowAudio);
 			ImGui::MenuItem("AI debugger", nullptr, &m_ShowAi);
+			ImGui::MenuItem("Behaviour tree editor", nullptr, &m_ShowTreeEditor);
 			ImGui::MenuItem("AI in 3D", "F3", &m_AiDraw);
 			if (ImGui::BeginMenu("Performance overlay"))
 			{
@@ -1898,8 +1906,11 @@ namespace ge
 		ImGui::SetItemTooltip("Off: only the agent selected below (or in the Hierarchy)");
 		ImGui::Checkbox("Vision cones", &m_AiDrawCones);
 		ImGui::SameLine();
+		ImGui::Checkbox("Real length", &m_AiConesFullLength);
+		ImGui::SetItemTooltip("Every cone as long as the bot can see (AI Manager > Levels > Vision range).\nOff: only the selected bot's; the others 9 m, so a pitch full of cones stays readable.");
+		ImGui::SameLine();
 		ImGui::Checkbox("Beliefs", &m_AiDrawBeliefs);
-		ImGui::SetItemTooltip("Where the agent thinks others are (circles), joined to where they really are.\nGreen: in view now. Orange: remembered, going stale.");
+		ImGui::SetItemTooltip("Where the agent thinks others are (circles), joined to where they really are.\nGreen: in view now. Orange: remembered, going stale.\nSelected agent: its memory (dots, a sighting every 0.1 s) and its guess (magenta: last seen -> guess).");
 		ImGui::SameLine();
 		ImGui::Checkbox("Blackboard points", &m_AiDrawBlackboard);
 
@@ -1998,11 +2009,25 @@ namespace ge
 			const ai::PerceptionSettings& senses = agent.Senses.Settings;
 			ImGui::Text("Vision +-%.0f deg, %.0f m; senses anything within %.1f m; reaction %.2f s",
 				senses.VisionHalfAngle, senses.VisionRange / 100.f, senses.NearSenseRadius / 100.f, senses.ReactionTime);
-			if (ImGui::BeginTable("##known", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
+			if (senses.PredictFor > 0.f)
+			{
+				ImGui::Text("Memory: a sighting every %.2f s while in view; direction from the last %.1f s; guesses up to %.2f s ahead",
+					senses.TrailInterval, senses.TrailWindow, senses.PredictFor);
+			}
+			else
+			{
+				ImGui::Text("Memory: a sighting every %.2f s while in view; no guessing ahead (acts on where it last saw things)", senses.TrailInterval);
+			}
+			const double now = agent.GetLastThinkTime();
+			if (ImGui::BeginTable("##known", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit))
 			{
 				ImGui::TableSetupColumn("Knows about");
 				ImGui::TableSetupColumn("In view");
-				ImGui::TableSetupColumn("Belief off by");
+				ImGui::TableSetupColumn("Seen moving");
+				ImGui::TableSetupColumn("Last seen off by");
+				ImGui::TableSetupColumn("Guess off by");
+				ImGui::TableSetupColumn("Unsure");
+				ImGui::TableSetupColumn("Found again");
 				ImGui::TableHeadersRow();
 				for (const ai::KnownStimulus& known : agent.Senses.GetKnown())
 				{
@@ -2011,12 +2036,51 @@ namespace ge
 					ImGui::TableNextColumn();
 					ImGui::TextUnformatted(object != nullptr ? object->GetName().c_str() : "(gone)");
 					ImGui::TableNextColumn();
-					ImGui::TextUnformatted(known.Visible ? "yes" : "no");
+					if (known.Visible)
+					{
+						ImGui::TextUnformatted("yes");
+					}
+					else
+					{
+						ImGui::Text("%.1f s ago", now - known.LastSeenTime);
+					}
+					ImGui::TableNextColumn();
+					XMFLOAT3 velocity;
+					int samples = 0;
+					if (agent.Senses.EstimateVelocity(known.Id, velocity, &samples))
+					{
+						ImGui::Text("%.1f m/s (%d)", std::hypot(velocity.x, velocity.y) / 100.f, samples);
+					}
+					else
+					{
+						ImGui::TextDisabled("- (%d)", samples);
+					}
+					ImGui::SetItemTooltip("Speed read from the remembered sightings (how many in brackets). Fewer than two: no direction yet.");
+					const XMFLOAT3 guess = agent.Senses.Guess(known.Id, now);
 					ImGui::TableNextColumn();
 					if (object != nullptr)
 					{
 						const XMFLOAT3& truth = object->GetTransform().Position;
 						ImGui::Text("%.1f m", std::hypot(truth.x - known.Position.x, truth.y - known.Position.y) / 100.f);
+						ImGui::TableNextColumn();
+						ImGui::Text("%.1f m", std::hypot(truth.x - guess.x, truth.y - guess.y) / 100.f);
+					}
+					else
+					{
+						ImGui::TableNextColumn();
+					}
+					ImGui::TableNextColumn();
+					ImGui::Text("%.1f m", std::min(agent.Senses.GetUncertainty(known.Id, now), 99999.f) / 100.f);
+					ImGui::SetItemTooltip("How far it could have gone since last seen, at the speed it was seen going.");
+					ImGui::TableNextColumn();
+					if (known.GuessWasOff >= 0.f)
+					{
+						ImGui::Text("guess %.1f m / last seen %.1f m", known.GuessWasOff / 100.f, known.LastSeenWasOff / 100.f);
+						ImGui::SetItemTooltip("The last time it came back into view after being lost: how far off the guess was,\nand how far off \"where it was last seen\" was (the old way). Smaller guess = memory helped.");
+					}
+					else
+					{
+						ImGui::TextDisabled("-");
 					}
 				}
 				ImGui::EndTable();
@@ -2041,8 +2105,9 @@ namespace ge
 
 			if (m_AiDrawCones)
 			{
-				// Drawn short, so a pitch full of cones stays readable; the real range is in the panel.
-				const float range = std::min(senses.Settings.VisionRange, 900.f);
+				// At its real range; or (Real length off) only the selected bot's, the others short, so a
+				// pitch full of cones stays readable (the real range is in the panel).
+				const float range = isSelected || m_AiConesFullLength ? senses.Settings.VisionRange : std::min(senses.Settings.VisionRange, 900.f);
 				draw.AddCone(eye, senses.GetLookYaw(), senses.Settings.VisionHalfAngle, range, isSelected ? DebugDraw::kYellow : DebugDraw::kGrey, isSelected ? 2.f : 1.f);
 				draw.AddCircle(eye, senses.Settings.NearSenseRadius, isSelected ? DebugDraw::kYellow : DebugDraw::kGrey, 20, 1.f);
 			}
@@ -2063,6 +2128,33 @@ namespace ge
 					if (object != nullptr)
 					{
 						draw.AddLine(belief, OnGround(object->GetTransform().Position), color, 1.f);
+					}
+					if (!isSelected)
+					{
+						continue;
+					}
+					// The memory: its sightings, older ones fainter, joined up.
+					for (int i = 0; i < known.TrailCount; ++i)
+					{
+						const XMFLOAT3 sighting = OnGround(known.Trail[(size_t)i].Position);
+						const uint32_t alpha = (uint32_t)(80 + 175 * (i + 1) / known.TrailCount) << 24;
+						draw.AddPoint(sighting, 14.f, (DebugDraw::kYellow & 0x00FFFFFF) | alpha);
+						if (i > 0)
+						{
+							draw.AddLine(OnGround(known.Trail[(size_t)i - 1].Position), sighting, (DebugDraw::kYellow & 0x00FFFFFF) | alpha, 1.f);
+						}
+					}
+					// The guess: where it thinks it has got to by now (only when it differs from last seen).
+					const XMFLOAT3 guess = OnGround(senses.Guess(known.Id, agent.GetLastThinkTime()));
+					if (std::hypot(guess.x - belief.x, guess.y - belief.y) > 5.f)
+					{
+						draw.AddLine(belief, guess, DebugDraw::kMagenta, 2.f);
+						draw.AddCircle(guess, 30.f, DebugDraw::kMagenta, 12, 2.f);
+						if (object != nullptr)
+						{
+							draw.AddLine(guess, OnGround(object->GetTransform().Position), 0x80F060F0, 1.f);
+						}
+						draw.AddText(guess, "guess", DebugDraw::kMagenta);
 					}
 				}
 			}
@@ -2294,7 +2386,7 @@ namespace ge
 		{
 			return;
 		}
-		JsonValue json;
+		Json json;
 		std::string error;
 		if (!LoadJsonFile(kBenchmarkPlanPath, json, error) || !Benchmark::LoadPlan(json, m_Context.Bench->EditPlan(), error))
 		{

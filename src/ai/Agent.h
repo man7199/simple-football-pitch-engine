@@ -37,6 +37,8 @@ namespace ge::ai
 		/** Thinks so far; a node ticked in the last think has NodeState::LastTickFrame equal to this. */
 		uint32_t GetThinkCount() const { return m_ThinkCount; }
 		Status GetLastResult() const { return m_LastResult; }
+		/** The clock of the last think (its senses' time: the debugger asks them "now" at this time). */
+		double GetLastThinkTime() const { return m_LastThinkTime; }
 
 		Blackboard Board;
 		Perception Senses;
@@ -47,6 +49,7 @@ namespace ge::ai
 		const BehaviorTree* m_Tree = nullptr;
 		std::vector<NodeState> m_States;
 		uint32_t m_ThinkCount = 0;
+		double m_LastThinkTime = 0.0;
 		Status m_LastResult = Status::Failure;
 	};
 

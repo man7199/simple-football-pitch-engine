@@ -1,11 +1,11 @@
 #pragma once
 
+#include "core/JsonFwd.h"
 #include <memory>
 
 namespace ge
 {
 	class GameObject;
-	class JsonValue;
 	class MeshLibrary;
 
 	/** What components may need to turn references into names and back when saving and loading. */
@@ -54,8 +54,8 @@ namespace ge
 		 * still load after a component gains a new setting. The type is saved by SceneSerializer from
 		 * GetTypeName(), and ComponentRegistry creates the right class from it.
 		 */
-		virtual void Save(JsonValue& /*out*/, const SerializationContext& /*context*/) const {}
-		virtual void Load(const JsonValue& /*in*/, const SerializationContext& /*context*/) {}
+		virtual void Save(Json& /*out*/, const SerializationContext& /*context*/) const {}
+		virtual void Load(const Json& /*in*/, const SerializationContext& /*context*/) {}
 
 		/**
 		 * Called after something changed the component's settings (the inspector, a prefab), so it can

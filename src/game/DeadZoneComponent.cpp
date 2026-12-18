@@ -78,7 +78,7 @@ namespace ge
 		transform.Roll = 0.f;
 	}
 
-	void DeadZoneComponent::Save(JsonValue& out, const SerializationContext& /*context*/) const
+	void DeadZoneComponent::Save(Json& out, const SerializationContext& /*context*/) const
 	{
 		out["speed"] = Speed;
 		out["startDistance"] = StartDistance;
@@ -86,7 +86,7 @@ namespace ge
 		out["wallWidth"] = WallWidth;
 	}
 
-	void DeadZoneComponent::Load(const JsonValue& in, const SerializationContext& /*context*/)
+	void DeadZoneComponent::Load(const Json& in, const SerializationContext& /*context*/)
 	{
 		ReadField(in, "speed", Speed);
 		ReadField(in, "startDistance", StartDistance);

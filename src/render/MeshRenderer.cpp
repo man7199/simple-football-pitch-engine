@@ -6,14 +6,14 @@
 
 namespace ge
 {
-	void MeshRenderer::Save(JsonValue& out, const SerializationContext& context) const
+	void MeshRenderer::Save(Json& out, const SerializationContext& context) const
 	{
 		out["visible"] = Visible;
 		out["shadow"] = (uint32_t)Shadow;
-		JsonValue parts = JsonValue::Array();
+		Json parts = Json::array();
 		for (const MeshPart& part : Parts)
 		{
-			JsonValue item = JsonValue::Object();
+			Json item = Json::object();
 			item["name"] = part.Name;
 			item["mesh"] = (context.Meshes != nullptr && part.Geometry != nullptr) ? context.Meshes->GetName(part.Geometry) : "";
 			item["offset"] = MakeVector(part.Offset.x, part.Offset.y, part.Offset.z);
@@ -25,19 +25,19 @@ namespace ge
 			item["color"] = MakeVector(part.Color.x, part.Color.y, part.Color.z);
 			item["material"] = part.Material;
 			item["gloss"] = part.Gloss;
-			parts.Push(std::move(item));
+			parts.push_back(std::move(item));
 		}
 		out["parts"] = std::move(parts);
 	}
 
-	void MeshRenderer::Load(const JsonValue& in, const SerializationContext& context)
+	void MeshRenderer::Load(const Json& in, const SerializationContext& context)
 	{
 		ReadField(in, "visible", Visible);
 		uint32_t shadow = (uint32_t)Shadow;
 		ReadField(in, "shadow", shadow);
 		Shadow = shadow <= (uint32_t)ShadowCaster::Scenery ? (ShadowCaster)shadow : ShadowCaster::Object;
 		Parts.clear();
-		for (const JsonValue& item : in.Get("parts").GetItems())
+		for (const Json& item : JsonItems(JsonGet(in, "parts")))
 		{
 			MeshPart part;
 			ReadField(item, "name", part.Name);
@@ -48,10 +48,10 @@ namespace ge
 			{
 				GE_LOG("Scene: no mesh called '%s' (part '%s')", meshName.c_str(), part.Name.c_str());
 			}
-			ReadVector(item.Get("offset"), &part.Offset.x, 3);
-			ReadVector(item.Get("scale"), &part.Scale.x, 3);
-			ReadVector(item.Get("rotation"), &part.Rotation.x, 3);
-			ReadVector(item.Get("color"), &part.Color.x, 3);
+			ReadVector(JsonGet(item, "offset"), &part.Offset.x, 3);
+			ReadVector(JsonGet(item, "scale"), &part.Scale.x, 3);
+			ReadVector(JsonGet(item, "rotation"), &part.Rotation.x, 3);
+			ReadVector(JsonGet(item, "color"), &part.Color.x, 3);
 			ReadField(item, "material", part.Material);
 			ReadField(item, "gloss", part.Gloss);
 			Parts.push_back(std::move(part));

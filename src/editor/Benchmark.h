@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/Json.h"
+#include "core/JsonFwd.h"
 
 #include <DirectXMath.h>
 #include <cstdint>
@@ -103,9 +103,9 @@ namespace ge
 		// ---- The plan ----
 		/** The default shots (for the pitch at the origin, 105 x 68 m) and setups. */
 		static Plan MakeDefaultPlan();
-		static JsonValue SavePlan(const Plan& plan);
+		static Json SavePlan(const Plan& plan);
 		/** Reads a plan; keys that are missing keep the default's. False (and why) if it is not a plan at all. */
-		static bool LoadPlan(const JsonValue& json, Plan& plan, std::string& error);
+		static bool LoadPlan(const Json& json, Plan& plan, std::string& error);
 
 		Plan& EditPlan() { return m_Plan; }
 		const Plan& GetPlan() const { return m_Plan; }

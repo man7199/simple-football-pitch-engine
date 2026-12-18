@@ -14,7 +14,8 @@ namespace ge
 	 * Draws every active game object that has a MeshRenderer (shaders/Object.hlsl).
 	 *
 	 * One draw per mesh part, each with its own small constant buffer (world matrix, colour, material)
-	 * written into the frame's upload memory. That is plenty for a football match (22 players of
+	 * written into the frame's upload memory, and one per skinned mesh (MeshRenderer::Skin: the
+	 * bones and colour slots in a second buffer). That is plenty for a football match (22 players of
 	 * 7 parts and a ball, about 160 draws). Instancing would be the next step for crowds.
 	 *
 	 * Drawn after the ground and before the grass, so the GPU can skip grass hidden behind players.
@@ -50,6 +51,8 @@ namespace ge
 		ComPtr<ID3D12RootSignature> m_RootSignature;
 		ComPtr<ID3D12PipelineState> m_Pipeline;
 		ComPtr<ID3D12PipelineState> m_ShadowPipeline;	// MainVS, no pixel shader, the shadow map's depth format
+		ComPtr<ID3D12PipelineState> m_SkinnedPipeline;			// SkinnedVS (SkinnedVertex), MainPS
+		ComPtr<ID3D12PipelineState> m_SkinnedShadowPipeline;
 		uint32_t m_DrawCount = 0;
 		uint32_t m_ShadowDrawCount = 0;
 	};

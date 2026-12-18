@@ -1,5 +1,6 @@
 #include "game/Prefabs.h"
 
+#include "game/AiManager.h"
 #include "game/BallComponent.h"
 #include "game/DeadZoneComponent.h"
 #include "game/Figure.h"
@@ -270,6 +271,13 @@ namespace ge::prefab
 		}
 		manager.FriendlyBotTemplate = away != GameObject::kInvalidId ? away : anyBot;
 		manager.EnemyBotTemplate = home != GameObject::kInvalidId ? home : (secondBot != GameObject::kInvalidId ? secondBot : anyBot);
+		return object;
+	}
+
+	GameObject& CreateAiManager(Scene& scene)
+	{
+		GameObject& object = scene.CreateObject("AI Manager");
+		object.AddComponent<AiManagerComponent>();
 		return object;
 	}
 

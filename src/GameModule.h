@@ -52,7 +52,7 @@ namespace ge
 	 * The boundary is one-way: game code includes engine headers, never the other way round.
 	 *
 	 * Start-up order: Register -> RegisterMeshes -> GetSounds -> Initialize -> (scene loaded, or
-	 * CreateStartScene). Every frame: Scene::Update, then UpdatePlayView/DrawPlayUi in play mode, then
+	 * CreateStartScene). Every frame: UpdateAssets, Scene::Update, then UpdatePlayView/DrawPlayUi in play mode, then
 	 * PrepareGrass, PrepareLighting and UpdateAudio.
 	 */
 	class GameModule
@@ -104,6 +104,13 @@ namespace ge
 		virtual bool DrawPlayUi(Scene& /*scene*/, const Camera& /*camera*/, bool /*inputAllowed*/, bool /*paused*/) { return false; }
 		/** The game has the mouse again (a menu closed, the window got the focus back). */
 		virtual void OnGameInputResumed(Scene& /*scene*/) {}
+
+		// ---- Every frame, before the scene updates ----
+		/**
+		 * Loads or swaps what the game draws from files (a player model chosen in the inspector), in
+		 * the editor and in play. Uploads to the GPU wait for it: only when something changed.
+		 */
+		virtual void UpdateAssets(Scene& /*scene*/) {}
 
 		// ---- Every frame, after the scene has updated ----
 		/**

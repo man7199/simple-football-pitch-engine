@@ -39,12 +39,14 @@
 	"CBV(b1), " \
 	SHADOW_ROOT_PARAMETERS
 
-// Game objects (ball, players): vertex buffers, frame constants (b0), the object's constants (b1), the
-// shadow map. The shadow pass uses it too, with no pixel shader (the shadow map table is then not set).
+// Game objects (ball, players): vertex buffers, frame constants (b0), the object's constants (b1), a
+// skinned mesh's bones and colours (b2, skinned draws only), the shadow map. The shadow pass uses it
+// too, with no pixel shader (the shadow map table is then not set).
 #define OBJECT_ROOT_SIGNATURE \
 	"RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), " \
 	"CBV(b0), " \
 	"CBV(b1), " \
+	"CBV(b2, visibility = SHADER_VISIBILITY_VERTEX), " \
 	SHADOW_ROOT_PARAMETERS
 
 // Grass culling, generation, and the mesh shader path (amplification + mesh + pixel shader).

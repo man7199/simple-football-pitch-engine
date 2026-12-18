@@ -1,4 +1,5 @@
-// Game objects: the ball and the players. Plain lit meshes from vertex buffers.
+// Game objects: the ball and the players. Plain lit meshes from vertex buffers, and skinned meshes
+// (an imported player model bent by the game's bones, its colours from slots: SkinnedVS).
 //
 // Lighting matches the ground and the grass (same sun, same sky ambient, same tone map) so objects sit
 // in the scene: Lambert diffuse, a normalised Blinn-Phong highlight, a little sky reflection at grazing
@@ -11,6 +12,7 @@
 // Root signature: OBJECT_ROOT_SIGNATURE in RootSignatures.hlsli.
 
 ConstantBuffer<ObjectConstants> Part : register(b1);	// one mesh part of a game object
+ConstantBuffer<SkinConstants> Skin : register(b2);		// a skinned mesh's bones and colours (SkinnedVS only)
 
 struct VertexInput
 {
@@ -24,6 +26,7 @@ struct VertexOutput
 	float3 WorldPosition : POSITION0;
 	float3 WorldNormal : NORMAL0;
 	float3 LocalNormal : NORMAL1;	// for patterns that stick to the object (the ball's panels)
+	float3 Albedo : COLOR0;			// the part's colour, or the skinned vertex's slot
 };
 
 VertexOutput MainVS(VertexInput input)
@@ -35,6 +38,45 @@ VertexOutput MainVS(VertexInput input)
 	output.WorldPosition = worldPosition;
 	output.WorldNormal = mul(input.Normal, (float3x3)Part.NormalWorld);
 	output.LocalNormal = input.Normal;
+	output.Albedo = Part.BaseColor;
+	return output;
+}
+
+// ---- Skinned meshes ----
+//
+// Linear blend skinning: each vertex follows up to four bones, its position the weighted average of
+// where each bone would carry it. The bones come from the game every frame (a player model follows the
+// code-driven figure's joints); the object's matrix then places the whole body in the world.
+
+struct SkinnedInput
+{
+	float3 Position : POSITION;
+	float3 Normal : NORMAL;
+	uint4 Bones : BLENDINDICES;
+	float4 Weights : BLENDWEIGHT;
+	uint Region : REGION;
+};
+
+VertexOutput SkinnedVS(SkinnedInput input)
+{
+	float3 position = 0.0f;
+	float3 normal = 0.0f;
+	[unroll]
+	for (uint i = 0; i < 4; ++i)
+	{
+		const float weight = input.Weights[i];
+		const float4x4 bone = Skin.Bones[min(input.Bones[i], SKIN_MAX_BONES - 1)];
+		position += weight * mul(float4(input.Position, 1.0f), bone).xyz;
+		normal += weight * mul(input.Normal, (float3x3)bone);
+	}
+	const float3 worldPosition = mul(float4(position, 1.0f), Part.World).xyz;
+
+	VertexOutput output;
+	output.Position = mul(float4(worldPosition, 1.0f), Frame.ViewProjection);
+	output.WorldPosition = worldPosition;
+	output.WorldNormal = mul(normal, (float3x3)Part.NormalWorld);
+	output.LocalNormal = normal;
+	output.Albedo = Skin.Colors[min(input.Region, SKIN_REGION_COUNT - 1)].rgb;
 	return output;
 }
 
@@ -122,7 +164,7 @@ float4 MainPS(VertexOutput input) : SV_Target0
 	const float3 normal = normalize(input.WorldNormal);
 	const float3 toCamera = normalize(Frame.CameraPosition - input.WorldPosition);
 
-	float3 albedo = Part.BaseColor;
+	float3 albedo = input.Albedo;
 	if (Part.Material == OBJECT_MATERIAL_FOOTBALL)
 	{
 		albedo = FootballAlbedo(normalize(input.LocalNormal));

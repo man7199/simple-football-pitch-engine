@@ -26,6 +26,7 @@ namespace ge
 		void RegisterMeshes(GpuDevice& device, MeshLibrary& meshes) override;
 		std::vector<SoundDesc> GetSounds() const override;
 		void Initialize(const EngineContext& context) override;
+		void Shutdown() override;
 
 		void CreateStartScene(Scene& scene) override;
 		int UpgradeLoadedScene(Scene& scene) override;
@@ -42,6 +43,7 @@ namespace ge
 		bool DrawPlayUi(Scene& scene, const Camera& camera, bool inputAllowed, bool paused) override;
 		void OnGameInputResumed(Scene& scene) override;
 
+		void UpdateAssets(Scene& scene) override;
 		void PrepareGrass(const Scene& scene, GrassRenderer::FrameInputs& inputs, bool playing) override;
 		void PrepareLighting(const Scene& scene, LightingInputs& inputs, bool playing) override;
 		void UpdateAudio(const Scene& scene, AudioSystem& audio, bool playing, bool frozen) override;

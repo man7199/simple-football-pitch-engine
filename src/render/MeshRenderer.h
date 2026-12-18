@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/JsonFwd.h"
 #include "scene/Component.h"
 
 #include <DirectXMath.h>
@@ -11,6 +12,7 @@
 namespace ge
 {
 	class Mesh;
+	class SkinnedMesh;
 
 	/** One mesh of a MeshRenderer, placed relative to the object. */
 	struct MeshPart
@@ -23,6 +25,22 @@ namespace ge
 		DirectX::XMFLOAT3 Color = { 0.6f, 0.6f, 0.6f };	// linear
 		uint32_t Material = 0;								// OBJECT_MATERIAL_* in shaders/ObjectShared.h
 		float Gloss = 0.2f;									// 0 = cloth, 1 = polished
+		bool Hidden = false;								// not drawn (a skinned mesh stands in for it); not saved
+	};
+
+	/**
+	 * A skinned mesh drawn with the parts (a game sets it every frame; not saved). Bones take the
+	 * mesh from its bind pose to the object's space; Colors fill the mesh's colour slots.
+	 */
+	struct SkinnedPart
+	{
+		static constexpr int kMaxBones = 16;		// SKIN_MAX_BONES
+		static constexpr int kRegionCount = 8;		// SKIN_REGION_COUNT
+
+		const SkinnedMesh* Geometry = nullptr;		// owned by the game
+		DirectX::XMFLOAT4X4 Bones[kMaxBones] = {};
+		DirectX::XMFLOAT3 Colors[kRegionCount] = {};
+		float Gloss = 0.2f;
 	};
 
 	/**
@@ -47,8 +65,8 @@ namespace ge
 		std::unique_ptr<Component> Clone() const override { return std::make_unique<MeshRenderer>(*this); }
 
 		/** Parts are saved with the mesh's name in the MeshLibrary; a name not found on load leaves the part empty. */
-		void Save(JsonValue& out, const SerializationContext& context) const override;
-		void Load(const JsonValue& in, const SerializationContext& context) override;
+		void Save(Json& out, const SerializationContext& context) const override;
+		void Load(const Json& in, const SerializationContext& context) override;
 
 		MeshPart* FindPart(const std::string& name)
 		{
@@ -79,6 +97,7 @@ namespace ge
 		}
 
 		std::vector<MeshPart> Parts;
+		SkinnedPart Skin;
 		bool Visible = true;
 		ShadowCaster Shadow = ShadowCaster::Object;
 	};

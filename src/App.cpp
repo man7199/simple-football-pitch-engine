@@ -1,6 +1,7 @@
 #include "App.h"
 
 #include "GameModule.h"
+#include "ai/TreeLibrary.h"
 #include "core/Input.h"
 #include "core/Json.h"
 #include "core/Log.h"
@@ -77,19 +78,19 @@ namespace ge
 		SetLogFile("log.txt");
 		UsePrecompiledShaders((exeFolder / L"shaders" / L"compiled").wstring());
 
-		JsonValue manifest;
+		Json manifest;
 		std::string error;
 		if (!LoadJsonFile("game.json", manifest, error))
 		{
 			GE_LOG("game.json: %s", error.c_str());
 			return false;
 		}
-		if (!manifest.Get("complete").AsBool(false))
+		if (!JsonBool(JsonGet(manifest, "complete"), false))
 		{
 			GE_LOG("This export did not finish (game.json says so): export the game again from the editor");
 			return false;
 		}
-		const std::string& name = manifest.Get("name").AsString();
+		const std::string& name = JsonString(JsonGet(manifest, "name"));
 		if (!name.empty())
 		{
 			m_GameTitle.assign(name.begin(), name.end());	// the exporter writes an ASCII name
@@ -117,6 +118,20 @@ namespace ge
 		editor::RegisterEngineInspectors();
 		m_Game->Register();
 
+		// Behaviour trees saved from the editor replace the game's trees written in code.
+		{
+			std::vector<std::string> problems;
+			const int loaded = ai::TreeLibrary::Get().LoadFiles(problems);
+			if (loaded > 0)
+			{
+				GE_LOG("Behaviour trees: %d loaded from %s", loaded, ai::TreeLibrary::Get().GetFolder().c_str());
+			}
+			for (const std::string& problem : problems)
+			{
+				GE_LOG("Behaviour tree file not used: %s", problem.c_str());
+			}
+		}
+
 		if (!m_Window.Create(m_GameTitle.c_str(), 1600, 900))
 		{
 			return false;
@@ -140,11 +155,11 @@ namespace ge
 		}
 
 		// Saved settings first: the grass layout in them decides the size of the grass buffers.
-		JsonValue savedSettings;
+		Json savedSettings;
 		const bool haveSettings = Editor::ReadSettingsFile(savedSettings);
 		if (haveSettings)
 		{
-			m_Grass.EditSettings().Load(savedSettings.Get("grass"));
+			m_Grass.EditSettings().Load(JsonGet(savedSettings, "grass"));
 		}
 
 		if (!m_SkyPass.Initialize(m_Device) || !m_GroundPass.Initialize(m_Device) || !m_Grass.Initialize(m_Device))
@@ -318,6 +333,7 @@ namespace ge
 			// The game: its input (only while it has the mouse and keyboard), its objects, then the
 			// camera at the player's eye and the HUD drawn for where everything is now.
 			Input::CaptureFrom(m_Window, m_Editor.IsGameInputActive());
+			m_Game->UpdateAssets(m_Scene);
 			m_Scene.Update(m_Editor.IsGameFrozen() ? 0.f : deltaSeconds);
 			m_Editor.UpdateGameView(m_ImGui.WantsKeyboard());
 			PrepareGrassInputs(deltaSeconds);

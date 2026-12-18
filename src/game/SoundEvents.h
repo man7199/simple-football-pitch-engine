@@ -15,7 +15,8 @@ namespace ge
 		Whistle,	// a run starts (strength 0) or ends (strength 1)
 		UiClick,	// a menu button
 		Scuff,		// an opponent crouches for a tackle (or a fake one): studs on grass, the tell you can hear
-		Tackle		// a tackle wins the ball
+		Tackle,		// a tackle (or a sneak's poke) wins the ball
+		Footstep	// an opponent sneaking up: one footfall (strength: how loud)
 	};
 
 	struct SoundEventData

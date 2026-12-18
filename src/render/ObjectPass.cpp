@@ -7,6 +7,7 @@
 #include "render/Mesh.h"
 #include "render/MeshRenderer.h"
 #include "render/ShadowCascades.h"
+#include "render/SkinnedMesh.h"
 #include "scene/Scene.h"
 
 #include <algorithm>
@@ -19,13 +20,52 @@ using namespace DirectX;
 namespace ge
 {
 	static_assert(sizeof(shader::ObjectConstants) == 64 * 2 + 16 * 2, "ObjectConstants layout changed: check the HLSL packing");
+	static_assert(sizeof(shader::SkinConstants) == 64 * SKIN_MAX_BONES + 16 * SKIN_REGION_COUNT, "SkinConstants layout changed: check the HLSL packing");
+	static_assert(SkinnedPart::kMaxBones == SKIN_MAX_BONES && SkinnedPart::kRegionCount == SKIN_REGION_COUNT, "SkinnedPart and the shader disagree");
 
 	namespace
 	{
 		// Root parameter indices: the order in OBJECT_ROOT_SIGNATURE.
 		constexpr UINT kRootFrame = 0;
 		constexpr UINT kRootObject = 1;
-		constexpr UINT kRootShadowMap = 2;
+		constexpr UINT kRootSkin = 2;
+		constexpr UINT kRootShadowMap = 3;
+
+		/** A skinned figure's bounding sphere, in its object's space: about a person, standing or lunging. */
+		constexpr float kSkinCentreZ = 95.f;
+		constexpr float kSkinRadius = 150.f;
+
+		/** The object's constants for a part or a skin (the matrix it is drawn with). */
+		shader::ObjectConstants MakeObjectConstants(FXMMATRIX world, const XMFLOAT3& color, uint32_t material, float gloss, float highlight)
+		{
+			// Normals need the inverse transpose; the translation row does not matter for directions.
+			XMMATRIX linear = world;
+			linear.r[3] = XMVectorSet(0.f, 0.f, 0.f, 1.f);
+			const XMMATRIX normalWorld = XMMatrixTranspose(XMMatrixInverse(nullptr, linear));
+
+			shader::ObjectConstants constants = {};
+			XMStoreFloat4x4(&constants.World, world);
+			XMStoreFloat4x4(&constants.NormalWorld, normalWorld);
+			constants.BaseColor = { color.x, color.y, color.z };
+			constants.Material = material;
+			constants.Gloss = gloss;
+			constants.Highlight = highlight;
+			return constants;
+		}
+
+		shader::SkinConstants MakeSkinConstants(const SkinnedPart& skin)
+		{
+			shader::SkinConstants constants = {};
+			for (int i = 0; i < SKIN_MAX_BONES; ++i)
+			{
+				constants.Bones[i] = skin.Bones[i];
+			}
+			for (int i = 0; i < SKIN_REGION_COUNT; ++i)
+			{
+				constants.Colors[i] = { skin.Colors[i].x, skin.Colors[i].y, skin.Colors[i].z, 1.f };
+			}
+			return constants;
+		}
 
 		/** A mesh part's bounding sphere in the world (centre, radius), from the mesh's box and the part's matrix. */
 		void GetWorldSphere(const Mesh& mesh, FXMMATRIX world, XMFLOAT3& centre, float& radius)
@@ -48,6 +88,8 @@ namespace ge
 
 	void ObjectPass::Shutdown()
 	{
+		m_SkinnedShadowPipeline.Reset();
+		m_SkinnedPipeline.Reset();
 		m_ShadowPipeline.Reset();
 		m_Pipeline.Reset();
 		m_RootSignature.Reset();
@@ -59,8 +101,9 @@ namespace ge
 
 		ComPtr<ID3D12RootSignature> rootSignature = CreateRootSignature(d3d, CompileRootSignature(L"RootSignatures.hlsli", L"OBJECT_ROOT_SIGNATURE"), L"Object.RootSignature");
 		const ShaderBlob vertexShader = CompileShader(L"Object.hlsl", L"MainVS", L"vs_6_5");
+		const ShaderBlob skinnedVertexShader = CompileShader(L"Object.hlsl", L"SkinnedVS", L"vs_6_5");
 		const ShaderBlob pixelShader = CompileShader(L"Object.hlsl", L"MainPS", L"ps_6_5");
-		if (!rootSignature || !vertexShader.IsValid() || !pixelShader.IsValid())
+		if (!rootSignature || !vertexShader.IsValid() || !skinnedVertexShader.IsValid() || !pixelShader.IsValid())
 		{
 			return false;
 		}
@@ -111,9 +154,36 @@ namespace ge
 		}
 		shadowPipeline->SetName(L"Object.ShadowPipeline");
 
+		// Skinned meshes: the same, with the bones' inputs (SkinnedVertex) and SkinnedVS.
+		const D3D12_INPUT_ELEMENT_DESC skinnedLayout[] = {
+			{ "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(SkinnedVertex, Position), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+			{ "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(SkinnedVertex, Normal), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+			{ "BLENDINDICES", 0, DXGI_FORMAT_R8G8B8A8_UINT, 0, offsetof(SkinnedVertex, Bones), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+			{ "BLENDWEIGHT", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(SkinnedVertex, Weights), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+			{ "REGION", 0, DXGI_FORMAT_R32_UINT, 0, offsetof(SkinnedVertex, Region), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+		};
+		D3D12_GRAPHICS_PIPELINE_STATE_DESC skinnedPso = pso;
+		skinnedPso.VS = skinnedVertexShader.GetBytecode();
+		skinnedPso.InputLayout = { skinnedLayout, (UINT)std::size(skinnedLayout) };
+		ComPtr<ID3D12PipelineState> skinnedPipeline;
+		D3D12_GRAPHICS_PIPELINE_STATE_DESC skinnedShadowPso = shadowPso;
+		skinnedShadowPso.VS = skinnedVertexShader.GetBytecode();
+		skinnedShadowPso.InputLayout = skinnedPso.InputLayout;
+		ComPtr<ID3D12PipelineState> skinnedShadowPipeline;
+		if (FAILED(d3d->CreateGraphicsPipelineState(&skinnedPso, IID_PPV_ARGS(&skinnedPipeline)))
+			|| FAILED(d3d->CreateGraphicsPipelineState(&skinnedShadowPso, IID_PPV_ARGS(&skinnedShadowPipeline))))
+		{
+			GE_LOG("Skinned object pipeline creation failed");
+			return false;
+		}
+		skinnedPipeline->SetName(L"Object.SkinnedPipeline");
+		skinnedShadowPipeline->SetName(L"Object.SkinnedShadowPipeline");
+
 		m_RootSignature = rootSignature;
 		m_Pipeline = pipeline;
 		m_ShadowPipeline = shadowPipeline;
+		m_SkinnedPipeline = skinnedPipeline;
+		m_SkinnedShadowPipeline = skinnedShadowPipeline;
 		return true;
 	}
 
@@ -141,27 +211,24 @@ namespace ge
 
 			for (const MeshPart& part : renderer->Parts)
 			{
-				if (part.Geometry == nullptr)
+				if (part.Geometry == nullptr || part.Hidden)
 				{
 					continue;
 				}
-
 				const XMMATRIX world = MeshRenderer::GetPartMatrix(part, objectWorld);
-				// Normals need the inverse transpose; the translation row does not matter for directions.
-				XMMATRIX linear = world;
-				linear.r[3] = XMVectorSet(0.f, 0.f, 0.f, 1.f);
-				const XMMATRIX normalWorld = XMMatrixTranspose(XMMatrixInverse(nullptr, linear));
-
-				shader::ObjectConstants constants = {};
-				XMStoreFloat4x4(&constants.World, world);
-				XMStoreFloat4x4(&constants.NormalWorld, normalWorld);
-				constants.BaseColor = { part.Color.x, part.Color.y, part.Color.z };
-				constants.Material = part.Material;
-				constants.Gloss = part.Gloss;
-				constants.Highlight = highlight;
-
-				commandList->SetGraphicsRootConstantBufferView(kRootObject, upload.PushConstants(constants));
+				commandList->SetGraphicsRootConstantBufferView(kRootObject, upload.PushConstants(MakeObjectConstants(world, part.Color, part.Material, part.Gloss, highlight)));
 				part.Geometry->Draw(commandList);
+				++m_DrawCount;
+			}
+
+			if (renderer->Skin.Geometry != nullptr)
+			{
+				const SkinnedPart& skin = renderer->Skin;
+				commandList->SetPipelineState(m_SkinnedPipeline.Get());
+				commandList->SetGraphicsRootConstantBufferView(kRootObject, upload.PushConstants(MakeObjectConstants(objectWorld, {}, OBJECT_MATERIAL_PLAIN, skin.Gloss, highlight)));
+				commandList->SetGraphicsRootConstantBufferView(kRootSkin, upload.PushConstants(MakeSkinConstants(skin)));
+				skin.Geometry->Draw(commandList);
+				commandList->SetPipelineState(m_Pipeline.Get());
 				++m_DrawCount;
 			}
 		}
@@ -194,9 +261,25 @@ namespace ge
 			}
 
 			const XMMATRIX objectWorld = object->GetTransform().GetMatrix();
+			if (renderer->Skin.Geometry != nullptr)
+			{
+				XMFLOAT3 centre;
+				XMStoreFloat3(&centre, XMVector3TransformCoord(XMVectorSet(0.f, 0.f, kSkinCentreZ, 1.f), objectWorld));
+				if (cascade.Touches(centre, kSkinRadius))
+				{
+					shader::ObjectConstants constants = {};
+					XMStoreFloat4x4(&constants.World, objectWorld);
+					commandList->SetPipelineState(m_SkinnedShadowPipeline.Get());
+					commandList->SetGraphicsRootConstantBufferView(kRootObject, upload.PushConstants(constants));
+					commandList->SetGraphicsRootConstantBufferView(kRootSkin, upload.PushConstants(MakeSkinConstants(renderer->Skin)));
+					renderer->Skin.Geometry->Draw(commandList);
+					commandList->SetPipelineState(m_ShadowPipeline.Get());
+					++m_ShadowDrawCount;
+				}
+			}
 			for (const MeshPart& part : renderer->Parts)
 			{
-				if (part.Geometry == nullptr)
+				if (part.Geometry == nullptr || part.Hidden)
 				{
 					continue;
 				}

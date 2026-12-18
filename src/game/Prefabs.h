@@ -65,6 +65,9 @@ namespace ge
 		 */
 		GameObject& CreateGameManager(Scene& scene);
 
+		/** An object with an AiManagerComponent: how the bots think (the Game Manager uses the first one). */
+		GameObject& CreateAiManager(Scene& scene);
+
 		/**
 		 * The ENDLESS mode's dead zone: a DeadZoneComponent and its red wall, standing at (x, y) across the
 		 * +X direction. The Game Manager moves it during a run.

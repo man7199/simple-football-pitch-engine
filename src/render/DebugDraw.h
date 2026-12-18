@@ -29,6 +29,7 @@ namespace ge
 		static constexpr uint32_t kOrange = 0xFF2090FF;
 		static constexpr uint32_t kGrey = 0xFF909090;
 		static constexpr uint32_t kCyan = 0xFFF0E040;
+		static constexpr uint32_t kMagenta = 0xFFF060F0;
 
 		struct Line
 		{

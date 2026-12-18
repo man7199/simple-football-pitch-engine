@@ -79,6 +79,7 @@ namespace ge
 			case DrillMessage::CaughtByZone: text = "Caught by the dead zone!"; break;
 			case DrillMessage::Tackled: text = "Tackled!"; break;
 			case DrillMessage::TackledFromBehind: text = "Tackled from behind! Check your shoulder."; break;
+			case DrillMessage::Stolen: text = "Stolen from behind! Check your shoulder."; break;
 			default: return {};
 			}
 			if (livesLeftToShow == 1)

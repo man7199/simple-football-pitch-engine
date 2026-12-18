@@ -1,5 +1,7 @@
 #include "game/GameManager.h"
 
+#include "ai/TreeLibrary.h"
+#include "game/AiManager.h"
 #include "game/SoundEvents.h"
 #include "core/JobSystem.h"
 #include "core/Input.h"
@@ -71,6 +73,8 @@ namespace ge
 		NumLives = std::clamp(NumLives, 1, 9);
 		StartLevel = std::clamp(StartLevel, 1, NumLevels);
 		NumTeammates = std::clamp(NumTeammates, 1, 11);
+		PlayerModelHeight = std::clamp(PlayerModelHeight, 0.f, 400.f);
+		PlayerModelTurn = WrapDegrees(PlayerModelTurn);
 		NumOpponents = std::clamp(NumOpponents, 0, 11);
 		MaxPassDistance = std::max(MaxPassDistance, MinPassDistance);
 		SpreadHalfAngle = std::clamp(SpreadHalfAngle, 10.f, 180.f);
@@ -83,16 +87,23 @@ namespace ge
 		EndlessMinZoneGap = std::max(EndlessMinZoneGap, 100.f);
 		MaxSpeedScale = std::max(MaxSpeedScale, 1.f);
 		CloseDownSpeedScale = std::max(CloseDownSpeedScale, 1.f);
-		Tackles.FromLevel = std::clamp(Tackles.FromLevel, 1, 5);
-		Tackles.Chance = std::clamp(Tackles.Chance, 0.f, 1.f);
-		Tackles.FakeChance = std::clamp(Tackles.FakeChance, 0.f, 1.f);
-		Tackles.WindUp = std::max(Tackles.WindUp, 0.3f);
-		Tackles.WindUpHardest = std::max(Tackles.WindUpHardest, 0.3f);
-		Tackles.LungeTime = std::max(Tackles.LungeTime, 0.05f);
-		Tackles.LungeDistance = std::max(Tackles.LungeDistance, 0.f);
-		Tackles.Reach = std::max(Tackles.Reach, 0.f);
-		Tackles.Recovery = std::max(Tackles.Recovery, 0.f);
-		Tackles.Cooldown = std::max(Tackles.Cooldown, 0.f);
+	}
+
+	AiManagerComponent* GameManagerComponent::FindAiManager() const
+	{
+		const Scene* scene = GetSceneOfOwner();
+		return scene != nullptr ? scene->FindComponent<AiManagerComponent>() : nullptr;
+	}
+
+	const AiManagerComponent& GameManagerComponent::GetAi() const
+	{
+		const AiManagerComponent* ai = FindAiManager();
+		return ai != nullptr ? *ai : AiManagerComponent::GetDefaults();
+	}
+
+	const football::AiProfile& GameManagerComponent::GetAiProfile() const
+	{
+		return GetAi().GetProfile(GetLevel());
 	}
 
 	std::string GameManagerComponent::GetSetupProblem() const
@@ -348,8 +359,13 @@ namespace ge
 	{
 		m_Friends.clear();
 		m_Enemies.clear();
+		m_Detours.clear();
 		m_Player = GameObject::kInvalidId;
 		m_Random.seed(RandomSeed != 0 ? RandomSeed : (unsigned)std::chrono::steady_clock::now().time_since_epoch().count());
+		m_TeamPlayRandom.seed(RandomSeed != 0 ? RandomSeed * 2654435761u + 1u : (unsigned)std::chrono::steady_clock::now().time_since_epoch().count() + 1u);
+		m_ListenTells = 0;
+		m_CrossRuns = 0;
+		m_CrossNextCheck = 0.0;
 		m_Time = 0.f;
 		m_Hud = DrillHudState();
 		SetState(State::NotStarted);
@@ -376,6 +392,19 @@ namespace ge
 		// Both teams once; they are moved around from then on. One spare opponent for the later levels.
 		SpawnBots(*scene, FriendlyBotTemplate, NumTeammates, "Team-mate", m_Friends);
 		SpawnBots(*scene, EnemyBotTemplate, std::min(NumOpponents + 1, NumTeammates), "Opponent", m_Enemies);
+		// The ENDLESS chaser: one more opponent, kept hidden until a run sends it.
+		{
+			std::vector<BotSlot> chaser;
+			SpawnBots(*scene, EnemyBotTemplate, 1, "Chaser", chaser);
+			m_Chaser = chaser.empty() ? BotSlot() : chaser.front();
+			m_Chaser.Type = (uint8_t)football::EnemyType::Chaser;
+			m_Chaser.MarkedFriend = -1;
+			if (BotComponent* bot = GetBot(m_Chaser))
+			{
+				bot->ShirtNumber = 99;
+			}
+			SetBotActive(m_Chaser, false);
+		}
 		m_Senses.Clear();
 		ResetAgents();
 		SpawnPlayer(*scene);
@@ -400,6 +429,8 @@ namespace ge
 		}
 		else
 		{
+			// Straight into the drill. Ready first: RestartDrill does nothing before play has started.
+			SetState(State::InMenu);
 			RestartDrill();
 		}
 		GE_LOG("ScanPass: %zu team-mates, %zu opponents", m_Friends.size(), m_Enemies.size());
@@ -414,6 +445,7 @@ namespace ge
 		m_HasCorridor = false;
 		m_Friends.clear();
 		m_Enemies.clear();
+		m_Chaser = BotSlot();
 		m_Player = GameObject::kInvalidId;
 		SetState(State::NotStarted);
 	}
@@ -445,6 +477,10 @@ namespace ge
 		{
 			SetBotActive(slot, false);
 		}
+		if (m_Chaser.Active)
+		{
+			SetBotActive(m_Chaser, false);
+		}
 	}
 
 	// ---------------------------------------------------------------------------------------------
@@ -466,6 +502,25 @@ namespace ge
 		m_Hud = DrillHudState();
 		m_FreePlayEndless = false;
 		++m_RunNumber;
+
+		// Both START GAME and ENDLESS start on the centre spot (the middle of the pitch), facing along
+		// it, wherever free play or the last run left him. The ball goes to his feet below.
+		if (PlayerComponent* player = GetPlayer(); player != nullptr && StartOnCentreSpot)
+		{
+			player->PlaceAt({ -HoldDistance, 0.f });
+			player->SetView(0.f, XMConvertToRadians(-12.f));
+		}
+
+		// No chaser yet: the first of a run comes after the respawn delay (ENDLESS only).
+		if (m_Chaser.Active)
+		{
+			SetBotActive(m_Chaser, false);
+		}
+		m_ChaserTackled = false;
+		{
+			const football::ChaserSettings& chaser = GetAi().Chaser;
+			m_ChaserNextSpawn = m_Time + RandomRange(chaser.RespawnDelayMin, chaser.RespawnDelayMax);
+		}
 
 		// ENDLESS: the run goes the way the player faces now, with the zone behind him. Otherwise the
 		// zone is put away and the player stays on the pitch.
@@ -741,13 +796,24 @@ namespace ge
 			return;
 		}
 
+		RefreshAgentTrees();
 		UpdateState(deltaSeconds);
 		if (m_Endless)
 		{
 			UpdateEndless(deltaSeconds);
 		}
+		UpdateChaser();
+		if (GetAi().SolidBots)
+		{
+			SeparateBots();
+		}
+		UpdateEnemyTeamRules();
+		UpdateListening();
+		UpdateCrossRuns();
 		UpdateBots(deltaSeconds);
 		m_ForceTackleEnemy = -1;	// asked for once: the opponent has started it (or could not)
+		m_ForceSneakEnemy = -1;
+		UpdateSneaks();
 		UpdateTackles();
 		UpdateHudState(deltaSeconds);
 	}
@@ -779,21 +845,346 @@ namespace ge
 		m_ForceFake = fake;
 	}
 
+	void GameManagerComponent::RequestSneak()
+	{
+		// The nearest opponent outside the player's view (scan included), or the nearest of all.
+		const PlayerComponent* player = GetPlayer();
+		if (player == nullptr || (m_State != State::PlayerHasBall && m_State != State::Returning))
+		{
+			return;
+		}
+		const XMFLOAT2 feet = player->GetGroundPosition();
+		const float view = XMConvertToDegrees(player->GetYaw() + player->GetScanYaw());
+		float best = 1.0e9f;
+		for (int i = 0; i < (int)m_Enemies.size(); ++i)
+		{
+			const BotComponent* bot = GetBot(m_Enemies[(size_t)i]);
+			if (bot == nullptr || !m_Enemies[(size_t)i].Active)
+			{
+				continue;
+			}
+			const XMFLOAT3& p = bot->GetOwner()->GetTransform().Position;
+			const float off = std::fabs(WrapDegrees(XMConvertToDegrees(std::atan2(p.y - feet.y, p.x - feet.x)) - view));
+			const float distance = std::hypot(p.x - feet.x, p.y - feet.y) + (off < GetAi().Sneak.LookedAtAngle ? 100000.f : 0.f);
+			if (distance < best)
+			{
+				best = distance;
+				m_ForceSneakEnemy = i;
+			}
+		}
+	}
+
+	void GameManagerComponent::UpdateSneaks()
+	{
+		// The sneaks are the opponents' to decide (FootballAi); here: who is at it (only one at a time,
+		// told to the AI next frame), the counts, and the footsteps, one per footfall of its run cycle,
+		// from where it is (so one behind you is heard behind you, louder as it comes).
+		using football::SneakPhase;
+		const football::SneakSettings& sneak = GetAi().Sneak;
+		m_SneakingEnemy = -1;
+		for (int i = 0; i < (int)m_Enemies.size(); ++i)
+		{
+			BotSlot& slot = m_Enemies[(size_t)i];
+			BotComponent* bot = GetBot(slot);
+			if (bot == nullptr || !slot.Active)
+			{
+				slot.SneakPhase = 0;
+				continue;
+			}
+			const ai::Blackboard& board = bot->GetAgent().Board;
+			const int phase = board.Get<int>(football::keys::SneakPhase, 0);
+			if (phase != 0 && m_SneakingEnemy < 0)
+			{
+				m_SneakingEnemy = i;
+			}
+			if (phase != slot.SneakPhase)
+			{
+				if (phase == (int)SneakPhase::Approach)
+				{
+					++m_SneakStats.Started;
+				}
+				else if (phase == (int)SneakPhase::Freeze || phase == (int)SneakPhase::Charge)
+				{
+					++m_SneakStats.Caught;
+				}
+				else if (phase == (int)SneakPhase::Poke)
+				{
+					++m_SneakStats.Pokes;
+				}
+				else if (phase == 0 && (slot.SneakPhase == (int)SneakPhase::Approach || slot.SneakPhase == (int)SneakPhase::Charge)
+					&& board.Get<int>(football::keys::TacklePhase, 0) == (int)football::TacklePhase::WindUp)
+				{
+					++m_SneakStats.Committed;
+				}
+				else if (phase == 0 && slot.SneakPhase == (int)SneakPhase::Charge)
+				{
+					++m_SneakStats.GaveUp;
+				}
+				slot.SneakPhase = phase;
+			}
+
+			const int footfall = (int)(bot->GetRunPhase() / XM_PI);
+			const XMFLOAT2 velocity = bot->GetVelocity();
+			if (footfall != slot.Footfall && (phase == (int)SneakPhase::Approach || phase == (int)SneakPhase::Charge) && sneak.Footsteps && std::hypot(velocity.x, velocity.y) > 50.f)
+			{
+				SoundEvents::Post(SoundEvent::Footstep, bot->GetOwner()->GetTransform().Position, sneak.FootstepVolume);
+			}
+			slot.Footfall = footfall;
+		}
+	}
+
+	void GameManagerComponent::SeparateBots()
+	{
+		// Every active bot (team-mates, opponents, the chaser) as a circle. Two passes settle a pile-up
+		// of three well enough; a frame later they are pushed again if need be.
+		struct Body
+		{
+			BotComponent* Bot;
+			bool Opponent;
+			bool Shielding;
+		};
+		std::vector<Body> bodies;
+		for (const BotSlot& slot : m_Friends)
+		{
+			if (BotComponent* bot = GetBot(slot); bot != nullptr && slot.Active)
+			{
+				bodies.push_back({ bot, false, bot->GetHeldPose() == (int)football::HeldPose::Shield });
+			}
+		}
+		for (size_t i = 0; i <= m_Enemies.size(); ++i)
+		{
+			const BotSlot& slot = i < m_Enemies.size() ? m_Enemies[i] : m_Chaser;
+			if (BotComponent* bot = GetBot(slot); bot != nullptr && slot.Active)
+			{
+				bodies.push_back({ bot, true, false });
+			}
+		}
+		for (int pass = 0; pass < 2; ++pass)
+		{
+			for (size_t a = 0; a < bodies.size(); ++a)
+			{
+				for (size_t b = a + 1; b < bodies.size(); ++b)
+				{
+					const XMFLOAT3& pa = bodies[a].Bot->GetOwner()->GetTransform().Position;
+					const XMFLOAT3& pb = bodies[b].Bot->GetOwner()->GetTransform().Position;
+					const float reach = bodies[a].Bot->GetBlockRadius() + bodies[b].Bot->GetBlockRadius();
+					XMFLOAT2 normal = { pb.x - pa.x, pb.y - pa.y };	// from a to b
+					const float distance = std::hypot(normal.x, normal.y);
+					if (distance >= reach)
+					{
+						continue;
+					}
+					if (distance < 0.01f)
+					{
+						normal = { 1.f, 0.f };	// exactly on top of each other: any way apart
+					}
+					else
+					{
+						normal = { normal.x / distance, normal.y / distance };
+					}
+					// A team-mate shielding holds his ground against an opponent; otherwise half each.
+					float shareA = 0.5f;
+					if (bodies[a].Opponent != bodies[b].Opponent && (bodies[a].Shielding || bodies[b].Shielding))
+					{
+						shareA = bodies[a].Shielding ? 0.f : 1.f;
+					}
+					const float overlap = reach - distance;
+					bodies[a].Bot->Nudge({ -normal.x * overlap * shareA, -normal.y * overlap * shareA });
+					bodies[b].Bot->Nudge({ normal.x * overlap * (1.f - shareA), normal.y * overlap * (1.f - shareA) });
+				}
+			}
+		}
+	}
+
+	XMFLOAT2 GameManagerComponent::SteerAround(const BotComponent& bot, const XMFLOAT2& target)
+	{
+		const GameObject::Id id = bot.GetOwner()->GetId();
+		const XMFLOAT3& p = bot.GetOwner()->GetTransform().Position;
+		const XMFLOAT2 me = { p.x, p.y };
+		const XMFLOAT2 path = { target.x - me.x, target.y - me.y };
+		const float length = std::hypot(path.x, path.y);
+		if (length < 1.f)
+		{
+			m_Detours.erase(id);
+			return target;
+		}
+		const XMFLOAT2 along = { path.x / length, path.y / length };
+		const XMFLOAT2 left = { -along.y, along.x };
+		constexpr float kMargin = 15.f;	// cm of air he leaves going round
+
+		// The first bot in the way: ahead along the path, closer to it than both bodies and the margin.
+		const BotComponent* blocker = nullptr;
+		XMFLOAT2 blockerAt = {};
+		float blockerRadius = 0.f;
+		float blockerLateral = 0.f;
+		float nearest = length;
+		const auto consider = [&](const BotSlot& slot)
+		{
+			const BotComponent* other = GetBot(slot);
+			if (other == nullptr || !slot.Active || other == &bot)
+			{
+				return;
+			}
+			const XMFLOAT3& q = other->GetOwner()->GetTransform().Position;
+			const XMFLOAT2 at = { q.x, q.y };
+			const XMFLOAT2 rel = { at.x - me.x, at.y - me.y };
+			const float ahead = rel.x * along.x + rel.y * along.y;
+			const float lateral = rel.x * left.x + rel.y * left.y;
+			const float clear = bot.GetBlockRadius() + other->GetBlockRadius() + kMargin;
+			if (ahead <= 0.f || ahead >= nearest || std::fabs(lateral) >= clear)
+			{
+				return;
+			}
+			if (std::hypot(target.x - at.x, target.y - at.y) < clear + 10.f)
+			{
+				return;	// he is going to stand right by him (a marker by his man): no way round that
+			}
+			nearest = ahead;
+			blocker = other;
+			blockerAt = at;
+			blockerRadius = clear;
+			blockerLateral = lateral;
+		};
+		for (const BotSlot& slot : m_Friends)
+		{
+			consider(slot);
+		}
+		for (const BotSlot& slot : m_Enemies)
+		{
+			consider(slot);
+		}
+		consider(m_Chaser);
+		if (blocker == nullptr)
+		{
+			m_Detours.erase(id);
+			return target;
+		}
+
+		// Round the side the path already leans to (the blocker on the left: pass on his right), and
+		// stay on that side while it is the same bot in the way.
+		const GameObject::Id blockerId = blocker->GetOwner()->GetId();
+		int side = blockerLateral > 0.f ? -1 : 1;
+		// One running at him: both keep to their right, so they cannot both dodge into the same gap
+		// (going by the lean, two coming head-on each chose the side the other was swerving to).
+		const XMFLOAT2 blockerVelocity = blocker->GetVelocity();
+		if (blockerVelocity.x * along.x + blockerVelocity.y * along.y < -100.f)
+		{
+			side = -1;
+		}
+		const auto previous = m_Detours.find(id);
+		if (previous != m_Detours.end() && previous->second.first == blockerId)
+		{
+			side = previous->second.second;
+		}
+		m_Detours[id] = { blockerId, side };
+		const XMFLOAT2 tangent = { blockerAt.x + left.x * side * (blockerRadius + 5.f), blockerAt.y + left.y * side * (blockerRadius + 5.f) };
+		// Aimed far enough ahead that he does not ease off as if arriving (BotComponent slows within 80 cm).
+		XMFLOAT2 toTangent = { tangent.x - me.x, tangent.y - me.y };
+		const float toTangentLength = std::max(std::hypot(toTangent.x, toTangent.y), 1.f);
+		const float aim = std::max(toTangentLength, std::min(length, 150.f));
+		return { me.x + toTangent.x / toTangentLength * aim, me.y + toTangent.y / toTangentLength * aim };
+	}
+
+	void GameManagerComponent::RetireChaser()
+	{
+		if (m_Chaser.Active)
+		{
+			SetBotActive(m_Chaser, false);
+		}
+		m_ChaserTackled = false;
+		const football::ChaserSettings& chaser = GetAi().Chaser;
+		m_ChaserNextSpawn = m_Time + RandomRange(chaser.RespawnDelayMin, chaser.RespawnDelayMax);
+	}
+
+	void GameManagerComponent::UpdateChaser()
+	{
+		// One chaser at a time, only in an ENDLESS run that is still going. It comes from behind the
+		// player (never from behind the dead zone), runs him down and tackles (its tree); here it is sent
+		// out, and taken away once its tackle is over or it has fallen too far behind.
+		BotComponent* bot = GetBot(m_Chaser);
+		const PlayerComponent* player = GetPlayer();
+		const football::ChaserSettings& settings = GetAi().Chaser;
+		const bool running = m_Endless && m_State != State::GameOver && m_State != State::InMenu && m_State != State::NotStarted;
+		if (bot == nullptr || player == nullptr || !running || !settings.Spawn)
+		{
+			if (m_Chaser.Active)
+			{
+				RetireChaser();
+			}
+			return;
+		}
+		const XMFLOAT2 feet = player->GetGroundPosition();
+
+		if (m_Chaser.Active)
+		{
+			// Its tackle is over (lunged, recovered): gone. Or it has fallen too far behind.
+			const int phase = bot->GetTacklePhase();
+			if (phase != 0)
+			{
+				m_ChaserTackled = true;
+			}
+			const XMFLOAT3& p = bot->GetOwner()->GetTransform().Position;
+			const float behind = (feet.x - p.x) * m_RunDirection.x + (feet.y - p.y) * m_RunDirection.y;
+			if (m_ChaserTackled && phase == 0)
+			{
+				RetireChaser();
+			}
+			else if (behind > settings.GiveUpDistance)
+			{
+				++m_ChaserStats.GaveUp;
+				RetireChaser();
+			}
+			return;
+		}
+
+		if (m_ChaserNextSpawn >= 0.0 && m_Time < m_ChaserNextSpawn)
+		{
+			return;
+		}
+		// Behind him along the run, a little to one side, inside the corridor, ahead of the zone.
+		float distance = RandomRange(settings.SpawnDistanceMin, settings.SpawnDistanceMax);
+		if (const DeadZoneComponent* zone = GetDeadZone())
+		{
+			const XMFLOAT2 normal = zone->GetDirection();
+			const float gap = feet.x * normal.x + feet.y * normal.y - zone->GetPlaneDistance();
+			distance = std::min(distance, std::max(gap - 100.f, 300.f));
+		}
+		const float side = RandomRange(-300.f, 300.f);
+		XMFLOAT2 spawn = { feet.x - m_RunDirection.x * distance - m_RunDirection.y * side, feet.y - m_RunDirection.y * distance + m_RunDirection.x * side };
+		if (m_HasCorridor && m_EndlessStandsShown)
+		{
+			ClampIntoCorridor(spawn, 200.f);
+		}
+		SetBotActive(m_Chaser, true);
+		bot->PlaceAt(spawn, feet);
+		m_Chaser.TacklePhase = 0;
+		m_Chaser.TackleResolved = false;
+		m_ChaserTackled = false;
+		football::ResetAgent(bot->GetAgent(), football::GetChaserTree(), (int)m_Enemies.size(), (uint32_t)m_Random(), m_Time);
+		bot->GetAgent().DebugName = bot->GetOwner()->GetName() + " [chaser]";
+		++m_ChaserStats.Spawned;
+	}
+
 	void GameManagerComponent::UpdateTackles()
 	{
-		// The tackles are the opponents' to decide (FootballAi); winning the ball is the referee's call,
-		// made here on the true positions: during a lunge, his foot (Reach beyond his body) reaches the
-		// ball, or him. Each lunge is judged once.
+		// The tackles and the sneaks' pokes are the opponents' to decide (FootballAi); winning the ball is
+		// the referee's call, made here on the true positions: during a lunge (or a poke), his foot (Reach
+		// beyond his body) reaches the ball, or him. Each lunge and poke is judged once.
 		PlayerComponent* player = GetPlayer();
 		if (player == nullptr)
 		{
 			return;
 		}
+		const AiManagerComponent& ai = GetAi();
+		const float view = XMConvertToDegrees(player->GetYaw() + player->GetScanYaw());
 		const XMFLOAT2 feet = player->GetGroundPosition();
 		const XMFLOAT3 ball = GetBallLocation();
-		for (int i = 0; i < (int)m_Enemies.size(); ++i)
+		// The layout's opponents, then the ENDLESS chaser (index m_Enemies.size(), as in the AI's snapshot).
+		const int count = (int)m_Enemies.size() + 1;
+		for (int i = 0; i < count; ++i)
 		{
-			BotSlot& slot = m_Enemies[(size_t)i];
+			const bool chaser = i == (int)m_Enemies.size();
+			BotSlot& slot = chaser ? m_Chaser : m_Enemies[(size_t)i];
 			const BotComponent* bot = GetBot(slot);
 			const int phase = (bot != nullptr && slot.Active) ? bot->GetTacklePhase() : 0;
 			const XMFLOAT3 position = bot != nullptr ? bot->GetOwner()->GetTransform().Position : XMFLOAT3{ 0.f, 0.f, 0.f };
@@ -805,29 +1196,43 @@ namespace ge
 					// The tell you can hear: studs in the grass, from where he is (behind you, if he is).
 					SoundEvents::Post(SoundEvent::Scuff, position, 1.f);
 					++m_TackleStats.Crouches;
+					if (chaser)
+					{
+						++m_ChaserStats.Tackles;
+					}
 				}
 				else if (phase == (int)TacklePhase::FakeRise)
 				{
 					++m_TackleStats.Fakes;
 				}
-				else if (phase == (int)TacklePhase::Lunge)
+				else if (phase == (int)TacklePhase::Lunge || phase == (int)TacklePhase::Steal)
 				{
 					slot.TackleResolved = false;
 				}
 				if (slot.TacklePhase == (int)TacklePhase::Lunge && !slot.TackleResolved)
 				{
 					++m_TackleStats.Missed;
+					if (chaser)
+					{
+						++m_ChaserStats.Missed;
+					}
+				}
+				else if (slot.TacklePhase == (int)TacklePhase::Steal && !slot.TackleResolved)
+				{
+					++m_SneakStats.Missed;
 				}
 				slot.TacklePhase = phase;
 			}
-			if (phase != (int)TacklePhase::Lunge || slot.TackleResolved || m_State != State::PlayerHasBall)
+			const bool poke = phase == (int)TacklePhase::Steal;
+			if ((phase != (int)TacklePhase::Lunge && !poke) || slot.TackleResolved || m_State != State::PlayerHasBall)
 			{
 				continue;
 			}
+			const float reach = poke ? ai.Sneak.Reach : ai.Tackles.Reach;
 			const float toBall = std::hypot(ball.x - position.x, ball.y - position.y);
 			const float toPlayer = std::hypot(feet.x - position.x, feet.y - position.y);
-			const bool reaches = toBall < BotComponent::kCapsuleRadius + Tackles.Reach
-				|| toPlayer < BotComponent::kCapsuleRadius + player->CapsuleRadius + 0.5f * Tackles.Reach;
+			const bool reaches = toBall < BotComponent::kCapsuleRadius + reach
+				|| toPlayer < BotComponent::kCapsuleRadius + player->CapsuleRadius + 0.5f * reach;
 			if (!reaches)
 			{
 				continue;
@@ -835,26 +1240,71 @@ namespace ge
 			slot.TackleResolved = true;
 			if (player->IsInvulnerable())
 			{
-				++m_TackleStats.Dodged;
+				++(poke ? m_SneakStats.Dodged : m_TackleStats.Dodged);
+				if (chaser)
+				{
+					++m_ChaserStats.Dodged;
+				}
 				continue;
+			}
+			// How far from where the player looks (scan included) he is.
+			const float toTackler = XMConvertToDegrees(std::atan2(position.y - feet.y, position.x - feet.x));
+			const float off = std::fabs(WrapDegrees(toTackler - view));
+			if (poke)
+			{
+				// A poke the player sees coming misses: he shields the ball. The opponent went by what he
+				// saw a reaction time ago; the player only has to have turned in time.
+				if (ai.Sneak.SeenStealsFail && off < ai.Sneak.LookedAtAngle)
+				{
+					++m_SneakStats.Shielded;
+					SoundEvents::Post(SoundEvent::Touch, ball, 0.3f);
+					continue;
+				}
+				++m_SneakStats.Won;
+				WinBallForEnemy(i, DrillMessage::Stolen, 0.6f);
+				break;
 			}
 
 			// Won: like an interception, it costs a life and he has the ball. "From behind" if the player
 			// was looking more than 100 degrees away from him: the tackle he did not see coming.
 			++m_TackleStats.Won;
-			const float toTackler = XMConvertToDegrees(std::atan2(position.y - feet.y, position.x - feet.x));
-			const float off = std::fabs(WrapDegrees(toTackler - XMConvertToDegrees(player->GetYaw() + player->GetScanYaw())));
-			SoundEvents::Post(SoundEvent::Tackle, ball, 1.f);
-			player->Shake(1.f);
-			StopBall();
-			m_HolderEnemy = i;
-			LoseLife(off > 100.f ? DrillMessage::TackledFromBehind : DrillMessage::Tackled);
+			if (chaser)
+			{
+				++m_ChaserStats.Won;
+			}
+			WinBallForEnemy(i, off > 100.f ? DrillMessage::TackledFromBehind : DrillMessage::Tackled, 1.f);
+			break;
+		}
+	}
+
+	void GameManagerComponent::WinBallForEnemy(int enemy, DrillMessage reason, float shake)
+	{
+		PlayerComponent* player = GetPlayer();
+		SoundEvents::Post(SoundEvent::Tackle, GetBallLocation(), shake);
+		if (player != nullptr)
+		{
+			player->Shake(shake);
+		}
+		StopBall();
+		if (enemy >= (int)m_Enemies.size())
+		{
+			// The chaser: a life, and it is gone; the run goes on with the ball back at his feet.
+			m_HolderEnemy = -1;
+			LoseLife(reason);
+			RetireChaser();
 			if (m_State != State::GameOver)
 			{
-				LayoutBots(-1, m_HolderEnemy);
-				SetState(State::BotHasBall);
+				LayoutBots(-1, -1);
+				GiveBallToPlayer(true);
 			}
-			break;
+			return;
+		}
+		m_HolderEnemy = enemy;
+		LoseLife(reason);
+		if (m_State != State::GameOver)
+		{
+			LayoutBots(-1, m_HolderEnemy);
+			SetState(State::BotHasBall);
 		}
 	}
 
@@ -910,8 +1360,9 @@ namespace ge
 			int bestEnemy = -1;
 			for (int i = 0; i < (int)m_Enemies.size(); ++i)
 			{
-				// Within reach is not enough: it has to know the ball is coming. A pass played while its
-				// marker was looking over his shoulder gets past him.
+				// Within reach is not enough: it has to know the ball is coming, by seeing it, or by
+				// reacting to it close to its path (its tree decided that). A pass played while its
+				// marker was looking over his shoulder gets past him, unless it goes right by him.
 				const BotSlot& enemy = m_Enemies[(size_t)i];
 				if (enemy.Active && Distance2D(Flat(ball), GetGroundOf(enemy)) < EnemyReach && IsAwareOfBall(enemy))
 				{
@@ -1798,18 +2249,46 @@ namespace ge
 	{
 		using football::EnemyType;
 		using football::FriendType;
+		// Each from the characters set to spawn (AI Manager > Characters); none set, or characters off:
+		// plain.
+		const AiManagerComponent& ai = GetAi();
+		const bool botTypes = ai.BotTypes;
+		std::vector<uint8_t> friendTypes;
+		std::vector<uint8_t> enemyTypes;
+		for (int type = 0; type < football::kFriendTypeCount; ++type)
+		{
+			if (ai.Friends[type].Spawn)
+			{
+				friendTypes.push_back((uint8_t)type);
+			}
+		}
+		for (int type = 0; type < football::kRolledEnemyTypeCount; ++type)
+		{
+			if (ai.Enemies[type].Spawn)
+			{
+				enemyTypes.push_back((uint8_t)type);
+			}
+		}
 		for (BotSlot& slot : m_Friends)
 		{
-			slot.Type = BotTypes ? (uint8_t)RandomInt(1, football::kFriendTypeCount - 1) : 0;
+			slot.Type = botTypes && !friendTypes.empty() ? friendTypes[(size_t)RandomInt(0, (int)friendTypes.size() - 1)] : 0;
 		}
 		for (BotSlot& slot : m_Enemies)
 		{
-			slot.Type = BotTypes ? (uint8_t)RandomInt(1, football::kEnemyTypeCount - 1) : 0;
+			slot.Type = botTypes && !enemyTypes.empty() ? enemyTypes[(size_t)RandomInt(0, (int)enemyTypes.size() - 1)] : 0;
 		}
 		// A team-mate with his arms crossed is in a bad spot because somebody is set to steal it: there are
-		// at least as many thieves (E1, E3) as such team-mates, taken from the first opponents (the ones
-		// every level puts on the pitch) by turning lane blockers into thieves.
-		if (!BotTypes)
+		// at least as many thieves (E1, E3, whichever spawn) as such team-mates, taken from the first
+		// opponents (the ones every level puts on the pitch) by turning others into thieves.
+		std::vector<uint8_t> thiefTypes;
+		for (const EnemyType thief : { EnemyType::SideTrap, EnemyType::Shadow })
+		{
+			if (ai.Enemies[(int)thief].Spawn)
+			{
+				thiefTypes.push_back((uint8_t)thief);
+			}
+		}
+		if (!botTypes || thiefTypes.empty())
 		{
 			return;
 		}
@@ -1824,17 +2303,58 @@ namespace ge
 			}
 			if (!isThief(slot))
 			{
-				slot.Type = (uint8_t)(RandomInt(0, 1) == 0 ? EnemyType::SideTrap : EnemyType::Shadow);
+				slot.Type = thiefTypes[(size_t)RandomInt(0, (int)thiefTypes.size() - 1)];
 				++thieves;
 			}
 		}
 	}
 
+	void GameManagerComponent::RefreshAgentTrees()
+	{
+		// A tree was applied in the behaviour tree editor (or reverted): every bot starts over on the
+		// tree now in use for its role, as after a new layout.
+		const uint32_t version = ai::TreeLibrary::Get().GetVersion();
+		if (version == m_TreeVersion)
+		{
+			return;
+		}
+		ResetAgents();
+		if (m_Chaser.Active)
+		{
+			if (BotComponent* bot = GetBot(m_Chaser))
+			{
+				football::ResetAgent(bot->GetAgent(), football::GetChaserTree(), (int)m_Enemies.size(), (uint32_t)m_Random(), m_Time);
+			}
+		}
+		LogMessage("Behaviour trees changed: every bot starts over on the trees in use");
+	}
+
 	void GameManagerComponent::ResetAgents()
 	{
+		m_TreeVersion = ai::TreeLibrary::Get().GetVersion();
 		// The senses' history goes too: a reaction time from now, the delayed picture would otherwise
 		// still show everybody where they stood before the new layout.
 		m_Senses.Clear();
+		m_SneakingEnemy = -1;
+		// The team rules start again too (their counts go on).
+		const football::TeamRulesStats teamStats = m_TeamRules.Stats;
+		m_TeamRules = football::TeamRulesState();
+		m_TeamRules.Stats = teamStats;
+		for (BotSlot& slot : m_Enemies)
+		{
+			slot.CoverFriend = -1;
+			slot.StandDown = false;
+			slot.HeardFriend = -1;
+			slot.HeardTime = -1.0e9;
+		}
+		for (BotSlot& slot : m_Friends)
+		{
+			slot.ListenRunning = false;
+			slot.ListenTellAt = -1.0;
+			slot.ListenToldAt = -1.0e9;
+			slot.CrossWith = -1;
+			slot.CrossReadyAt = 0.0;
+		}
 		// Each agent its own random sequence, from the drill's.
 		const uint32_t seed = (uint32_t)m_Random();
 		for (int i = 0; i < (int)m_Friends.size(); ++i)
@@ -1861,7 +2381,218 @@ namespace ge
 		// passer's feet before glancing away does not count.
 		const BotComponent* bot = GetBot(enemy);
 		const ai::KnownStimulus* ball = bot != nullptr ? bot->GetAiAgent()->Senses.Find(Ball) : nullptr;
-		return ball != nullptr && m_Time - ball->LastSeenTime < 0.4 && std::hypot(ball->Velocity.x, ball->Velocity.y) > 100.f;
+		if (ball != nullptr && m_Time - ball->LastSeenTime < 0.4 && std::hypot(ball->Velocity.x, ball->Velocity.y) > 100.f)
+		{
+			return true;
+		}
+		// Or it reacted to this pass without seeing it (close to its path, ReactUnseenWithin).
+		if (bot == nullptr || m_State != State::BallInPlay)
+		{
+			return false;
+		}
+		const float kickTime = (float)(m_Time - (double)m_StateTime);
+		return bot->GetAiAgent()->Board.Get<float>(football::keys::HeardPassAt, -1000.f) >= kickTime - 0.05f;
+	}
+
+	bool GameManagerComponent::AreTeamRulesOn() const
+	{
+		return m_Endless || GetLevel() + 1 >= GetAi().TeamRules.FromLevel;
+	}
+
+	void GameManagerComponent::UpdateEnemyTeamRules()
+	{
+		using namespace football;
+		const AiManagerComponent& ai = GetAi();
+		if (!AreTeamRulesOn())
+		{
+			m_TeamRules.Attacker = -1;
+			for (BotSlot& slot : m_Enemies)
+			{
+				slot.CoverFriend = -1;
+				slot.StandDown = false;
+			}
+			return;
+		}
+		TeamRulesInput input;
+		input.Settings = &ai.TeamRules;
+		input.PlayerHasBall = m_State == State::PlayerHasBall;
+		input.Moving = IsMovingLevel() || m_Endless;
+		input.Time = m_Time;
+		input.Player = GetPlayerGround();
+		for (const BotSlot& slot : m_Friends)
+		{
+			input.Friends.push_back(GetGroundOf(slot));
+			input.FriendActive.push_back(slot.Active && GetBot(slot) != nullptr);
+		}
+		// The opponents (not the ENDLESS chaser: a role of his own). Last frame's attacks, as the
+		// sneak and tackle updates saw them.
+		std::vector<TeamMember> members(m_Enemies.size());
+		for (size_t i = 0; i < m_Enemies.size(); ++i)
+		{
+			const BotSlot& slot = m_Enemies[i];
+			TeamMember& member = members[i];
+			member.Active = slot.Active && GetBot(slot) != nullptr;
+			member.Position = GetGroundOf(slot);
+			member.MarkedFriend = slot.MarkedFriend;
+			const TacklePhase tackle = (TacklePhase)slot.TacklePhase;
+			member.Attacking = member.Active && (slot.SneakPhase != 0 || tackle == TacklePhase::WindUp || tackle == TacklePhase::Lunge || tackle == TacklePhase::Steal);
+			// Keeps his man: a thief set on a team-mate with his arms crossed (that is his whole job).
+			const EnemyType type = (EnemyType)slot.Type;
+			member.Fixed = slot.MarkedFriend >= 0 && slot.MarkedFriend < (int)m_Friends.size()
+				&& (FriendType)m_Friends[(size_t)slot.MarkedFriend].Type == FriendType::ArmsCrossed
+				&& (type == EnemyType::SideTrap || type == EnemyType::Shadow);
+		}
+		ApplyEnemyTeamRules(input, members, m_TeamRules);
+		for (size_t i = 0; i < m_Enemies.size(); ++i)
+		{
+			BotSlot& slot = m_Enemies[i];
+			slot.MarkedFriend = members[i].MarkedFriend;
+			slot.CoverFriend = members[i].CoverFriend;
+			slot.StandDown = members[i].StandDown;
+		}
+	}
+
+	void GameManagerComponent::UpdateListening()
+	{
+		using namespace football;
+		const ListenSettings& listen = GetAi().Listen;
+		std::uniform_real_distribution<float> unit(0.f, 1.f);
+		for (size_t i = 0; i < m_Friends.size(); ++i)
+		{
+			BotSlot& slot = m_Friends[i];
+			const BotComponent* bot = GetBot(slot);
+			if (!listen.Enabled || !slot.Active || bot == nullptr)
+			{
+				slot.ListenRunning = false;
+				slot.ListenTellAt = -1.0;
+				continue;
+			}
+			// A change of run: he starts running, stops, or turns sharply while running.
+			const XMFLOAT2 velocity = bot->GetVelocity();
+			const float speed = std::hypot(velocity.x, velocity.y);
+			const bool running = speed > listen.RunSpeed;
+			bool changed = running != slot.ListenRunning;
+			if (running && !changed)
+			{
+				const float along = (velocity.x * slot.ListenDirection.x + velocity.y * slot.ListenDirection.y) / speed;
+				changed = along < std::cos(XMConvertToRadians(listen.TurnAngle));
+			}
+			if (changed)
+			{
+				slot.ListenRunning = running;
+				slot.ListenDirection = running ? XMFLOAT2{ velocity.x / speed, velocity.y / speed } : XMFLOAT2{ 0.f, 0.f };
+				slot.ListenTellAt = m_Time + listen.Delay;	// a newer change puts the telling off again
+			}
+			else if (running && slot.ListenTellAt < 0.0 && listen.RepeatEvery > 0.f && (double)m_Time >= slot.ListenToldAt + (double)listen.RepeatEvery)
+			{
+				slot.ListenTellAt = m_Time;	// still on the same run: told again where he has got to
+			}
+			if (slot.ListenTellAt < 0.0 || (double)m_Time < slot.ListenTellAt)
+			{
+				continue;
+			}
+			slot.ListenTellAt = -1.0;
+			slot.ListenToldAt = m_Time;
+			// The opponent marking him (the nearest, if several) hears where he is and which way he goes, roughly.
+			const XMFLOAT2 at = GetGroundOf(slot);
+			BotSlot* marker = nullptr;
+			float nearest = 1.0e30f;
+			for (BotSlot& enemy : m_Enemies)
+			{
+				if (!enemy.Active || GetBot(enemy) == nullptr || enemy.MarkedFriend != (int)i)
+				{
+					continue;
+				}
+				const XMFLOAT2 where = GetGroundOf(enemy);
+				const float distance = std::hypot(where.x - at.x, where.y - at.y);
+				if (distance < nearest)
+				{
+					nearest = distance;
+					marker = &enemy;
+				}
+			}
+			if (marker == nullptr)
+			{
+				continue;
+			}
+			const float turn = XMConvertToRadians(listen.AngleError) * (unit(m_TeamPlayRandom) * 2.f - 1.f);
+			const float off = listen.PositionError * std::sqrt(unit(m_TeamPlayRandom));
+			const float offAngle = XM_2PI * unit(m_TeamPlayRandom);
+			marker->HeardFriend = (int)i;
+			marker->HeardTime = m_Time;
+			marker->HeardPosition = { at.x + off * std::cos(offAngle), at.y + off * std::sin(offAngle) };
+			marker->HeardVelocity = running
+				? XMFLOAT2{ velocity.x * std::cos(turn) - velocity.y * std::sin(turn), velocity.x * std::sin(turn) + velocity.y * std::cos(turn) }
+				: XMFLOAT2{ 0.f, 0.f };
+			++m_ListenTells;
+		}
+	}
+
+	void GameManagerComponent::UpdateCrossRuns()
+	{
+		using namespace football;
+		const CrossSettings& cross = GetAi().Cross;
+		const bool allowed = cross.Enabled && m_State == State::PlayerHasBall && (IsMovingLevel() || m_Endless);
+		// Runs end there, after max time, or when crossing is no longer on.
+		for (BotSlot& slot : m_Friends)
+		{
+			if (slot.CrossWith < 0)
+			{
+				continue;
+			}
+			const XMFLOAT2 at = GetGroundOf(slot);
+			if (!allowed || !slot.Active || GetBot(slot) == nullptr || std::hypot(slot.CrossTarget.x - at.x, slot.CrossTarget.y - at.y) < 60.f
+				|| (double)m_Time - slot.CrossStart > (double)cross.MaxTime)
+			{
+				slot.CrossWith = -1;
+				slot.CrossReadyAt = m_Time + cross.Cooldown;
+			}
+		}
+		if (!allowed || (double)m_Time < m_CrossNextCheck)
+		{
+			return;
+		}
+		m_CrossNextCheck = m_Time + std::max(cross.CheckEvery, 0.05f);
+		auto canCross = [&](int index)
+		{
+			const BotSlot& slot = m_Friends[(size_t)index];
+			const FriendType type = (FriendType)slot.Type;
+			return slot.Active && GetBot(slot) != nullptr && slot.CrossWith < 0 && (double)m_Time >= slot.CrossReadyAt
+				&& index != m_HolderFriend && (type == FriendType::Plain || type == FriendType::Shield || type == FriendType::Darts);
+		};
+		std::uniform_real_distribution<float> unit(0.f, 1.f);
+		for (int i = 0; i < (int)m_Friends.size(); ++i)
+		{
+			for (int j = i + 1; j < (int)m_Friends.size() && canCross(i); ++j)
+			{
+				if (!canCross(j))
+				{
+					continue;
+				}
+				BotSlot& a = m_Friends[(size_t)i];
+				BotSlot& b = m_Friends[(size_t)j];
+				const XMFLOAT2 pa = GetGroundOf(a);
+				const XMFLOAT2 pb = GetGroundOf(b);
+				const float distance = std::hypot(pb.x - pa.x, pb.y - pa.y);
+				if (distance > cross.Within || distance < 100.f || unit(m_TeamPlayRandom) >= cross.Chance)
+				{
+					continue;
+				}
+				// Each to where the other is, through the point between them, each keeping to his right of the
+				// line so they pass shoulder to shoulder (aimed straight at each other they met head-on in
+				// the middle and pushed against each other until the run timed out). They keep each other's area.
+				const XMFLOAT2 along = { (pb.x - pa.x) / distance, (pb.y - pa.y) / distance };
+				const XMFLOAT2 right = { along.y, -along.x };	// a's right; b's is the other way
+				const float offset = std::min(cross.PassApart, distance * 0.5f);	// PassApart between them at the middle
+				a.CrossWith = j;
+				b.CrossWith = i;
+				a.CrossTarget = { pb.x + right.x * offset, pb.y + right.y * offset };
+				b.CrossTarget = { pa.x - right.x * offset, pa.y - right.y * offset };
+				a.CrossStart = b.CrossStart = m_Time;
+				std::swap(a.Home, b.Home);
+				++m_CrossRuns;
+			}
+		}
 	}
 
 	void GameManagerComponent::BuildAiWorld()
@@ -1899,8 +2630,20 @@ namespace ge
 		world.EnemyReach = EnemyReach;
 		world.MinPassDistance = MinPassDistance;
 		world.MaxPassDistance = MaxPassDistance;
-		world.Profile = GetAiProfile();
-		world.Tackles = Tackles;
+		const AiManagerComponent& ai = GetAi();
+		world.Profile = ai.GetProfile(GetLevel());
+		world.Tackles = ai.Tackles;
+		world.Sneak = ai.Sneak;
+		world.Cuts = ai.Cuts;
+		world.TeamRules = ai.TeamRules;
+		world.Listen = ai.Listen;
+		world.Cross = ai.Cross;
+		world.TeamRulesOn = AreTeamRulesOn();
+		world.AttackingEnemy = world.TeamRulesOn ? m_TeamRules.Attacker : -1;
+		world.ArmsCrossed = ai.ArmsCrossed;
+		world.Chaser = ai.Chaser;
+		world.SneakingEnemy = m_SneakingEnemy;
+		world.ForceSneakEnemy = m_ForceSneakEnemy;
 		world.PhaseTime = m_StateTime;
 		world.Level = GetLevel() + 1;
 		world.LevelCount = std::max(NumLevels, 1);
@@ -1943,10 +2686,19 @@ namespace ge
 				facts.MarkDistance = slot.MarkDistance;
 				facts.MarkSide = slot.MarkSide;
 				facts.Type = slot.Type;
+				facts.CoverFriend = slot.CoverFriend;
+				facts.StandDown = slot.StandDown;
+				facts.HeardFriend = slot.HeardFriend;
+				facts.HeardTime = slot.HeardTime;
+				facts.HeardPosition = slot.HeardPosition;
+				facts.HeardVelocity = slot.HeardVelocity;
+				facts.CrossWith = slot.CrossWith;
+				facts.CrossTarget = slot.CrossTarget;
 				if (!facts.Active)
 				{
 					continue;
 				}
+				facts.LookYaw = bot->GetLookYaw();
 				const XMFLOAT2 velocity = bot->GetVelocity();
 				ai::Stimulus stimulus;
 				stimulus.Id = slot.Id;
@@ -1959,7 +2711,10 @@ namespace ge
 			}
 		};
 		addTeam(m_Friends, world.Friends, kTeammate, kTagTeammate);
-		addTeam(m_Enemies, world.Enemies, kOpponent, kTagOpponent);
+		// The opponents, and the ENDLESS chaser after them (in or out, so its index never changes).
+		std::vector<BotSlot> enemies = m_Enemies;
+		enemies.push_back(m_Chaser);
+		addTeam(enemies, world.Enemies, kOpponent, kTagOpponent);
 
 		ai::Stimulus ballStimulus;
 		ballStimulus.Id = Ball;
@@ -2001,29 +2756,31 @@ namespace ge
 	void GameManagerComponent::UpdateBots(float deltaSeconds)
 	{
 		BuildAiWorld();
-		const football::AiProfile& profile = GetAiProfile();
+		const AiManagerComponent& ai = GetAi();
+		const football::AiProfile& profile = ai.GetProfile(GetLevel());
 
-		// Everyone who thinks this frame.
+		// Everyone who thinks this frame, with his character's settings.
 		struct Thinker
 		{
 			BotComponent* Bot;
 			bool Opponent;
-			uint8_t Type;
+			football::CharacterSettings Character;
 		};
 		std::vector<Thinker> thinkers;
 		for (const BotSlot& slot : m_Friends)
 		{
 			if (BotComponent* bot = GetBot(slot))
 			{
-				thinkers.push_back({ bot, false, slot.Type });
+				thinkers.push_back({ bot, false, ai.GetCharacter(false, slot.Type) });
 			}
 		}
-		for (const BotSlot& slot : m_Enemies)
+		for (size_t i = 0; i <= m_Enemies.size(); ++i)
 		{
+			const BotSlot& slot = i < m_Enemies.size() ? m_Enemies[i] : m_Chaser;
 			BotComponent* bot = GetBot(slot);
 			if (bot != nullptr && slot.Active)
 			{
-				thinkers.push_back({ bot, true, slot.Type });
+				thinkers.push_back({ bot, true, ai.GetCharacter(true, slot.Type) });
 			}
 		}
 
@@ -2041,23 +2798,25 @@ namespace ge
 				ai::PerceptionSettings& senses = agent.Senses.Settings;
 				if (thinkers[i].Opponent)
 				{
-					senses.ReactionTime = football::GetEnemyReactionTime((football::EnemyType)thinkers[i].Type, profile);
+					senses.ReactionTime = football::GetReactionTime(thinkers[i].Character, profile.ReactionTime);
 					senses.VisionHalfAngle = profile.VisionHalfAngle;
 					senses.NearSenseRadius = 80.f;	// inside its reach: a ball it has not seen can get past
+					senses.PredictFor = profile.PredictManFor;	// how far ahead it guesses where its man has gone
 				}
 				else
 				{
 					// Team-mates are on your side: wide eyes, quick.
-					senses.ReactionTime = 0.15f;
+					senses.ReactionTime = football::GetReactionTime(thinkers[i].Character, 0.15f);
 					senses.VisionHalfAngle = 110.f;
 				}
+				senses.VisionRange = profile.VisionRange;	// everyone sees as far (the level's setting)
 				agent.Senses.Update(*world.History, now, bot.GetEyePosition(), bot.GetLookYaw(), bot.GetOwner()->GetId());
 				agent.Think(&world, deltaSeconds, now);
 			}
 		};
 		const auto thinkStart = std::chrono::steady_clock::now();
 		JobSystem* jobs = JobSystem::Get();
-		if (jobs != nullptr && ThinkInParallel)
+		if (jobs != nullptr && GetAi().ThinkInParallel)
 		{
 			jobs->ParallelFor("AI think", (uint32_t)thinkers.size(), 2, think);
 		}
@@ -2073,6 +2832,8 @@ namespace ge
 		{
 			BotComponent& bot = *thinker.Bot;
 			ai::Blackboard& board = bot.GetAgent().Board;
+			// Opponents turn their heads at the level's speed; team-mates at the default.
+			bot.SetHeadTurnRate(thinker.Opponent ? profile.HeadTurnRate : BotComponent::kHeadTurnRate);
 			// The pose and a lunge are asked for on every think that wants them, so they are cleared once
 			// handed over; the tackle phase is kept on the board while the tackle lasts.
 			bot.SetHeldPose(board.Get<int>(football::keys::HeldPose, 0));
@@ -2085,7 +2846,13 @@ namespace ge
 			}
 			if (board.Has(football::keys::MoveTarget))
 			{
-				bot.MoveToward(board.Get<XMFLOAT2>(football::keys::MoveTarget), board.Get<float>(football::keys::MoveSpeed));
+				// Each character runs at its own share of what its tree asked for, round anyone in the way.
+				const XMFLOAT2 wanted = board.Get<XMFLOAT2>(football::keys::MoveTarget);
+				const XMFLOAT2 target = ai.SolidBots ? SteerAround(bot, wanted) : wanted;
+				// Opponents (Marking on) brake in time to stop on their spot instead of running past it, and
+				// markers start slowing down at least the level's "slow down from" out.
+				bot.MoveToward(target, board.Get<float>(football::keys::MoveSpeed) * thinker.Character.SpeedScale, thinker.Opponent && ai.Marking.BrakeInTime,
+					board.Get<float>(football::keys::SlowFrom, 0.f));
 			}
 			else
 			{
@@ -2100,7 +2867,7 @@ namespace ge
 	// Save / load
 	// ---------------------------------------------------------------------------------------------
 
-	void GameManagerComponent::Save(JsonValue& out, const SerializationContext& /*context*/) const
+	void GameManagerComponent::Save(Json& out, const SerializationContext& /*context*/) const
 	{
 		out["ball"] = Ball;
 		out["friendlyBotTemplate"] = FriendlyBotTemplate;
@@ -2113,6 +2880,7 @@ namespace ge
 		out["startLevel"] = StartLevel;
 		out["hideSceneBots"] = HideSceneBots;
 		out["startInMenu"] = StartInMenu;
+		out["startOnCentreSpot"] = StartOnCentreSpot;
 		out["decisionTimeStart"] = DecisionTimeStart;
 		out["decisionTimeMid"] = DecisionTimeMid;
 		out["decisionTimeMin"] = DecisionTimeMin;
@@ -2143,51 +2911,12 @@ namespace ge
 		out["closeDownSpeedScale"] = CloseDownSpeedScale;
 		out["returnPassSpeedByLevel"] = MakeVector(ReturnPassSpeedByLevel, 5);
 
-		JsonValue ai = JsonValue::Array();
-		for (const football::AiProfile& profile : AiLevels)
-		{
-			JsonValue level = JsonValue::Object();
-			level["reactionTime"] = profile.ReactionTime;
-			level["visionHalfAngle"] = profile.VisionHalfAngle;
-			level["shoulderCheckInterval"] = profile.ShoulderCheckInterval;
-			level["readTheEyes"] = profile.ReadTheEyes;
-			level["interceptRange"] = profile.InterceptRange;
-			level["getOpenRadius"] = profile.GetOpenRadius;
-			ai.Push(std::move(level));
-		}
-		out["aiLevels"] = std::move(ai);
-		out["thinkInParallel"] = ThinkInParallel;
+		// The AI's settings are the AI Manager's to save.
 		out["randomSeed"] = (int)RandomSeed;
 		out["scanAngle"] = ScanAngle;
 		out["scanSpeed"] = ScanSpeed;
 		out["eyeHeight"] = EyeHeight;
 		out["holdDistance"] = HoldDistance;
-		out["botTypes"] = BotTypes;
-		{
-			JsonValue tackles = JsonValue::Object();
-			tackles["enabled"] = Tackles.Enabled;
-			tackles["fromLevel"] = Tackles.FromLevel;
-			JsonValue byType = JsonValue::Array();
-			for (const bool on : Tackles.ByType)
-			{
-				byType.Push(JsonValue(on));
-			}
-			tackles["byType"] = std::move(byType);
-			tackles["chance"] = Tackles.Chance;
-			tackles["fakeChance"] = Tackles.FakeChance;
-			tackles["onReceiveDistance"] = Tackles.OnReceiveDistance;
-			tackles["receiveWindow"] = Tackles.ReceiveWindow;
-			tackles["closeDistance"] = Tackles.CloseDistance;
-			tackles["windUp"] = Tackles.WindUp;
-			tackles["windUpHardest"] = Tackles.WindUpHardest;
-			tackles["lungeTime"] = Tackles.LungeTime;
-			tackles["lungeDistance"] = Tackles.LungeDistance;
-			tackles["reach"] = Tackles.Reach;
-			tackles["recovery"] = Tackles.Recovery;
-			tackles["cooldown"] = Tackles.Cooldown;
-			tackles["needsToSee"] = Tackles.NeedsToSee;
-			out["tackles"] = std::move(tackles);
-		}
 		out["endlessSpreadHalfAngle"] = EndlessSpreadHalfAngle;
 		out["endlessZoneLayout"] = EndlessZoneLayout;
 		out["endlessMinZoneGap"] = EndlessMinZoneGap;
@@ -2195,9 +2924,14 @@ namespace ge
 		out["standsAhead"] = StandsAhead;
 		out["standsBehind"] = StandsBehind;
 		out["freePlayEndless"] = FreePlayEndless;
+		out["playerModel"] = PlayerModel;
+		out["hairModel"] = HairModel;
+		out["playerModelHeight"] = PlayerModelHeight;
+		out["playerModelTurn"] = PlayerModelTurn;
+		out["hairColor"] = MakeVector(HairColor.x, HairColor.y, HairColor.z);
 	}
 
-	void GameManagerComponent::Load(const JsonValue& in, const SerializationContext& /*context*/)
+	void GameManagerComponent::Load(const Json& in, const SerializationContext& /*context*/)
 	{
 		ReadField(in, "ball", Ball);
 		ReadField(in, "friendlyBotTemplate", FriendlyBotTemplate);
@@ -2210,6 +2944,7 @@ namespace ge
 		ReadField(in, "startLevel", StartLevel);
 		ReadField(in, "hideSceneBots", HideSceneBots);
 		ReadField(in, "startInMenu", StartInMenu);
+		ReadField(in, "startOnCentreSpot", StartOnCentreSpot);
 		ReadField(in, "decisionTimeStart", DecisionTimeStart);
 		ReadField(in, "decisionTimeMid", DecisionTimeMid);
 		ReadField(in, "decisionTimeMin", DecisionTimeMin);
@@ -2238,21 +2973,15 @@ namespace ge
 		ReadField(in, "enemyReach", EnemyReach);
 		ReadField(in, "holdTime", HoldTime);
 		ReadField(in, "closeDownSpeedScale", CloseDownSpeedScale);
-		ReadVector(in.Get("returnPassSpeedByLevel"), ReturnPassSpeedByLevel, 5);
+		ReadVector(JsonGet(in, "returnPassSpeedByLevel"), ReturnPassSpeedByLevel, 5);
 
-		const JsonValue& ai = in.Get("aiLevels");
-		for (size_t i = 0; i < 5 && i < ai.Size(); ++i)
+		// Saved before the AI Manager existed: the AI's settings were here. Kept for ScanPassGame to move
+		// to a new AI Manager (UpgradeLoadedScene); AiManagerComponent::Load reads the same keys.
+		m_LegacyAi.reset();
+		if (in.contains("aiLevels") || in.contains("tackles") || in.contains("botTypes") || in.contains("thinkInParallel"))
 		{
-			const JsonValue& level = ai.At(i);
-			football::AiProfile& profile = AiLevels[i];
-			ReadField(level, "reactionTime", profile.ReactionTime);
-			ReadField(level, "visionHalfAngle", profile.VisionHalfAngle);
-			ReadField(level, "shoulderCheckInterval", profile.ShoulderCheckInterval);
-			ReadField(level, "readTheEyes", profile.ReadTheEyes);
-			ReadField(level, "interceptRange", profile.InterceptRange);
-			ReadField(level, "getOpenRadius", profile.GetOpenRadius);
+			m_LegacyAi = std::make_shared<const Json>(in);
 		}
-		ReadField(in, "thinkInParallel", ThinkInParallel);
 		int seed = (int)RandomSeed;
 		ReadField(in, "randomSeed", seed);
 		RandomSeed = (unsigned)std::max(seed, 0);
@@ -2260,30 +2989,6 @@ namespace ge
 		ReadField(in, "scanSpeed", ScanSpeed);
 		ReadField(in, "eyeHeight", EyeHeight);
 		ReadField(in, "holdDistance", HoldDistance);
-		ReadField(in, "botTypes", BotTypes);
-		{
-			const JsonValue& tackles = in.Get("tackles");
-			ReadField(tackles, "enabled", Tackles.Enabled);
-			ReadField(tackles, "fromLevel", Tackles.FromLevel);
-			const JsonValue& byType = tackles.Get("byType");
-			for (size_t i = 0; i < byType.Size() && i < (size_t)football::kEnemyTypeCount; ++i)
-			{
-				Tackles.ByType[i] = byType.At(i).AsBool(Tackles.ByType[i]);
-			}
-			ReadField(tackles, "chance", Tackles.Chance);
-			ReadField(tackles, "fakeChance", Tackles.FakeChance);
-			ReadField(tackles, "onReceiveDistance", Tackles.OnReceiveDistance);
-			ReadField(tackles, "receiveWindow", Tackles.ReceiveWindow);
-			ReadField(tackles, "closeDistance", Tackles.CloseDistance);
-			ReadField(tackles, "windUp", Tackles.WindUp);
-			ReadField(tackles, "windUpHardest", Tackles.WindUpHardest);
-			ReadField(tackles, "lungeTime", Tackles.LungeTime);
-			ReadField(tackles, "lungeDistance", Tackles.LungeDistance);
-			ReadField(tackles, "reach", Tackles.Reach);
-			ReadField(tackles, "recovery", Tackles.Recovery);
-			ReadField(tackles, "cooldown", Tackles.Cooldown);
-			ReadField(tackles, "needsToSee", Tackles.NeedsToSee);
-		}
 		ReadField(in, "endlessSpreadHalfAngle", EndlessSpreadHalfAngle);
 		ReadField(in, "endlessZoneLayout", EndlessZoneLayout);
 		ReadField(in, "endlessMinZoneGap", EndlessMinZoneGap);
@@ -2291,6 +2996,11 @@ namespace ge
 		ReadField(in, "standsAhead", StandsAhead);
 		ReadField(in, "standsBehind", StandsBehind);
 		ReadField(in, "freePlayEndless", FreePlayEndless);
+		ReadField(in, "playerModel", PlayerModel);
+		ReadField(in, "hairModel", HairModel);
+		ReadField(in, "playerModelHeight", PlayerModelHeight);
+		ReadField(in, "playerModelTurn", PlayerModelTurn);
+		ReadVector(JsonGet(in, "hairColor"), &HairColor.x, 3);
 		OnValidate();
 	}
 }

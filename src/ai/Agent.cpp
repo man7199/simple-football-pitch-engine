@@ -28,6 +28,7 @@ namespace ge::ai
 			m_States.assign(m_Tree->GetNodes().size(), NodeState());
 		}
 		++m_ThinkCount;
+		m_LastThinkTime = time;
 		TickContext context(*this, world, deltaSeconds, time);
 		m_LastResult = m_Tree->Tick(context);
 		return m_LastResult;

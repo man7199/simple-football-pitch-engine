@@ -39,6 +39,10 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Label="Vcpkg">
+    <!-- vcpkg.json (nlohmann-json): Visual Studio installs it into vcpkg_installed\ before building. -->
+    <VcpkgEnableManifest>true</VcpkgEnableManifest>
+  </PropertyGroup>
   <PropertyGroup>
     <OutDir>$(SolutionDir)bin\$(Configuration)\</OutDir>
     <IntDir>$(SolutionDir)build\$(ProjectName)\$(Configuration)\</IntDir>
@@ -93,35 +97,44 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\game\AiManager.cpp" />
     <ClCompile Include="src\game\BallComponent.cpp" />
     <ClCompile Include="src\game\BotComponent.cpp" />
     <ClCompile Include="src\game\DeadZoneComponent.cpp" />
     <ClCompile Include="src\game\Figure.cpp" />
+    <ClCompile Include="src\game\FigurePose.cpp" />
+    <ClCompile Include="src\game\FigureSkin.cpp" />
     <ClCompile Include="src\game\FootballAi.cpp" />
     <ClCompile Include="src\game\FootballSounds.cpp" />
     <ClCompile Include="src\game\GameInspectors.cpp" />
     <ClCompile Include="src\game\GameManager.cpp" />
     <ClCompile Include="src\game\GrassFootprints.cpp" />
     <ClCompile Include="src\game\PlayerComponent.cpp" />
+    <ClCompile Include="src\game\PlayerModel.cpp" />
     <ClCompile Include="src\game\Prefabs.cpp" />
     <ClCompile Include="src\game\ScanPassGame.cpp" />
     <ClCompile Include="src\game\SoundEvents.cpp" />
+    <ClCompile Include="src\game\TeamRules.cpp" />
     <ClCompile Include="src\ui\GameHud.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="src\game\AiManager.h" />
     <ClInclude Include="src\game\BallComponent.h" />
     <ClInclude Include="src\game\BotComponent.h" />
     <ClInclude Include="src\game\DeadZoneComponent.h" />
     <ClInclude Include="src\game\Figure.h" />
+    <ClInclude Include="src\game\FigureSkin.h" />
     <ClInclude Include="src\game\FootballAi.h" />
     <ClInclude Include="src\game\FootballSounds.h" />
     <ClInclude Include="src\game\GameInspectors.h" />
     <ClInclude Include="src\game\GameManager.h" />
     <ClInclude Include="src\game\GrassFootprints.h" />
     <ClInclude Include="src\game\PlayerComponent.h" />
+    <ClInclude Include="src\game\PlayerModel.h" />
     <ClInclude Include="src\game\Prefabs.h" />
     <ClInclude Include="src\game\ScanPassGame.h" />
     <ClInclude Include="src\game\SoundEvents.h" />
+    <ClInclude Include="src\game\TeamRules.h" />
     <ClInclude Include="src\ui\GameHud.h" />
   </ItemGroup>
   <ItemGroup>

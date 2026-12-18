@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/JsonFwd.h"
 #include "gpu/ShaderTypes.h"
 #include "grass/GrassShared.h"
 
@@ -21,7 +22,6 @@ namespace ge
 	 * Starts from the UE5 plugin's values, with the look changes made there afterwards: less colour
 	 * variation per clump and no shared clump facing (both made the pitch blotchy), and gentler wind.
 	 */
-	class JsonValue;
 
 	struct GrassSettings
 	{
@@ -124,8 +124,8 @@ namespace ge
 		 * Writes / reads every setting (engine settings file). Missing keys keep their current value.
 		 * The layout fields only take effect when read before GrassRenderer::Initialize (they size the buffers).
 		 */
-		void Save(JsonValue& out) const;
-		void Load(const JsonValue& in);
+		void Save(Json& out) const;
+		void Load(const Json& in);
 
 		/**
 		 * How many LODs can be used: at most GRASS_MAX_LODS, and each LOD halves the blades per tile side,

@@ -224,12 +224,12 @@ namespace ge
 		// ---- Replace an earlier export: only what an export writes ----
 		if (fs::exists(manifestPath, code))
 		{
-			JsonValue old;
+			Json old;
 			std::string oldText;
 			std::string error;
 			if (ReadTextFile(manifestPath, oldText) && ParseJson(oldText, old, error))
 			{
-				const std::string& oldExe = old.Get("exe").AsString();
+				const std::string& oldExe = JsonString(JsonGet(old, "exe"));
 				if (!oldExe.empty() && fs::path(oldExe).filename() == fs::path(oldExe))	// a bare file name only
 				{
 					fs::remove(out / oldExe, code);
@@ -253,10 +253,10 @@ namespace ge
 		// A first manifest straight away, so a folder left half-written (a failure below) is still an
 		// earlier export that the next try may replace. The final one is written last.
 		{
-			JsonValue unfinished = JsonValue::Object();
-			unfinished["name"] = JsonValue(job.GameName);
-			unfinished["exe"] = JsonValue(job.GameName + ".exe");
-			unfinished["complete"] = JsonValue(false);
+			Json unfinished = Json::object();
+			unfinished["name"] = Json(job.GameName);
+			unfinished["exe"] = Json(job.GameName + ".exe");
+			unfinished["complete"] = Json(false);
 			std::string error;
 			if (!WriteTextFile(manifestPath, WriteJson(unfinished), error))
 			{
@@ -310,13 +310,13 @@ namespace ge
 		{
 			return Fail(error);
 		}
-		JsonValue manifest = JsonValue::Object();
-		manifest["name"] = JsonValue(job.GameName);
-		manifest["exe"] = JsonValue(exeName);
-		manifest["complete"] = JsonValue(true);
-		manifest["configuration"] = JsonValue(job.Configuration);
-		manifest["exportedAt"] = JsonValue(MakeTimestamp());
-		manifest["shaders"] = JsonValue(result.ShaderCount);
+		Json manifest = Json::object();
+		manifest["name"] = Json(job.GameName);
+		manifest["exe"] = Json(exeName);
+		manifest["complete"] = Json(true);
+		manifest["configuration"] = Json(job.Configuration);
+		manifest["exportedAt"] = Json(MakeTimestamp());
+		manifest["shaders"] = Json(result.ShaderCount);
 		if (!WriteTextFile(manifestPath, WriteJson(manifest), error))
 		{
 			return Fail(error);

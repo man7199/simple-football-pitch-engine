@@ -27,10 +27,19 @@
     <ClCompile Include="src\game\BotComponent.cpp">
       <Filter>src\game</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\AiManager.cpp">
+      <Filter>src\game</Filter>
+    </ClCompile>
     <ClCompile Include="src\game\DeadZoneComponent.cpp">
       <Filter>src\game</Filter>
     </ClCompile>
     <ClCompile Include="src\game\Figure.cpp">
+      <Filter>src\game</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\FigureSkin.cpp">
+      <Filter>src\game</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\FigurePose.cpp">
       <Filter>src\game</Filter>
     </ClCompile>
     <ClCompile Include="src\game\FootballAi.cpp">
@@ -51,6 +60,9 @@
     <ClCompile Include="src\game\PlayerComponent.cpp">
       <Filter>src\game</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\PlayerModel.cpp">
+      <Filter>src\game</Filter>
+    </ClCompile>
     <ClCompile Include="src\game\Prefabs.cpp">
       <Filter>src\game</Filter>
     </ClCompile>
@@ -58,6 +70,9 @@
       <Filter>src\game</Filter>
     </ClCompile>
     <ClCompile Include="src\game\SoundEvents.cpp">
+      <Filter>src\game</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\TeamRules.cpp">
       <Filter>src\game</Filter>
     </ClCompile>
     <ClCompile Include="src\ui\GameHud.cpp">
@@ -74,7 +89,13 @@
     <ClInclude Include="src\game\DeadZoneComponent.h">
       <Filter>src\game</Filter>
     </ClInclude>
+    <ClInclude Include="src\game\AiManager.h">
+      <Filter>src\game</Filter>
+    </ClInclude>
     <ClInclude Include="src\game\Figure.h">
+      <Filter>src\game</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\FigureSkin.h">
       <Filter>src\game</Filter>
     </ClInclude>
     <ClInclude Include="src\game\FootballAi.h">
@@ -95,6 +116,9 @@
     <ClInclude Include="src\game\PlayerComponent.h">
       <Filter>src\game</Filter>
     </ClInclude>
+    <ClInclude Include="src\game\PlayerModel.h">
+      <Filter>src\game</Filter>
+    </ClInclude>
     <ClInclude Include="src\game\Prefabs.h">
       <Filter>src\game</Filter>
     </ClInclude>
@@ -102,6 +126,9 @@
       <Filter>src\game</Filter>
     </ClInclude>
     <ClInclude Include="src\game\SoundEvents.h">
+      <Filter>src\game</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\TeamRules.h">
       <Filter>src\game</Filter>
     </ClInclude>
     <ClInclude Include="src\ui\GameHud.h">

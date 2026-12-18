@@ -26,6 +26,17 @@ struct ObjectConstants
 	float Pad1;
 };
 
+/** Skinned meshes (render/SkinnedMesh): bones per mesh, colour slots per mesh. */
+#define SKIN_MAX_BONES			16
+#define SKIN_REGION_COUNT		8
+
+/** Bound at b2 for a skinned draw, with ObjectConstants at b1 (World: the object's matrix). */
+struct SkinConstants
+{
+	float4x4 Bones[SKIN_MAX_BONES];		// bind pose -> object space, per bone
+	float4 Colors[SKIN_REGION_COUNT];	// linear rgb per SkinnedVertex::Region (w unused)
+};
+
 #if defined(__cplusplus) && !defined(__HLSL_VERSION)
 } // namespace ge::shader
 #endif

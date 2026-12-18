@@ -1,7 +1,8 @@
 #pragma once
 
-#include "core/Json.h"
+#include "core/JsonFwd.h"
 #include "editor/GameExporter.h"
+#include "editor/TreeEditor.h"
 #include "scene/GameObject.h"
 #include "scene/Scene.h"
 
@@ -107,10 +108,10 @@ namespace ge
 		static constexpr const char* kSettingsPath = "Saved/EngineSettings.json";	// per user: grass, view, camera, panels
 
 		/** Reads the settings file. App reads it before the grass starts, because its layout sizes GPU buffers. */
-		static bool ReadSettingsFile(JsonValue& out);
+		static bool ReadSettingsFile(Json& out);
 		/** Applies a settings file: view options, camera, panels, grass (except the layout, fixed at start-up). */
-		void ApplySettings(const JsonValue& settings);
-		JsonValue CollectSettings() const;
+		void ApplySettings(const Json& settings);
+		Json CollectSettings() const;
 
 		bool SaveSettings();
 		bool SaveScene();
@@ -221,6 +222,8 @@ namespace ge
 		bool m_ShowStats = true;
 		bool m_ShowAudio = false;
 		bool m_ShowAi = false;
+		bool m_ShowTreeEditor = false;
+		TreeEditor m_TreeEditor;			// Window > Behaviour tree editor
 		bool m_ShowJobs = false;
 		bool m_ShowBenchmark = false;
 		char m_NewShotName[64] = "My shot";
@@ -258,6 +261,7 @@ namespace ge
 		bool m_AiDraw = false;
 		bool m_AiDrawAll = true;
 		bool m_AiDrawCones = true;
+		bool m_AiConesFullLength = true;	// every cone at its real vision range (off: only the selected one; the rest 9 m)
 		bool m_AiDrawBeliefs = true;
 		bool m_AiDrawBlackboard = true;
 

@@ -1,15 +1,18 @@
 #include "game/GameInspectors.h"
 
 #include "editor/ComponentInspector.h"
+#include "game/AiManager.h"
 #include "game/BallComponent.h"
 #include "game/BotComponent.h"
 #include "game/DeadZoneComponent.h"
 #include "game/GameManager.h"
 #include "game/PlayerComponent.h"
+#include "game/PlayerModel.h"
 #include "scene/Scene.h"
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -137,9 +140,18 @@ namespace ge
 			changed |= ImGui::SliderInt("Start at level", &manager.StartLevel, 1, manager.NumLevels);
 			ImGui::SetItemTooltip("For testing the later levels. 1 is the real start.");
 			changed |= ImGui::Checkbox("Start in the main menu", &manager.StartInMenu);
+			changed |= ImGui::Checkbox("START GAME / ENDLESS start on the centre spot", &manager.StartOnCentreSpot);
+			ImGui::SetItemTooltip("The player starts in the middle of the pitch, facing along it, wherever he was.\nOff: where he stands (ENDLESS runs the way he faces).");
 			ImGui::SetItemTooltip("Off: Play goes straight into the drill.");
 			changed |= ImGui::Checkbox("Hide scene bots while playing", &manager.HideSceneBots);
 			ImGui::SetItemTooltip("The bots placed in the editor (the templates too) disappear while playing;\nonly the spawned ones are on the pitch.");
+			int seed = (int)manager.RandomSeed;
+			if (ImGui::InputInt("Random seed (0: new every time)", &seed))
+			{
+				manager.RandomSeed = (unsigned)std::max(seed, 0);
+				changed = true;
+			}
+			ImGui::SetItemTooltip("The layouts, the characters and the bots' choices. Another number: another game, the same every Play.");
 
 			if (ImGui::TreeNode("Teams and layout"))
 			{
@@ -184,25 +196,193 @@ namespace ge
 				changed |= ImGui::DragFloat2("Return pass x (lv 4-5)", manager.ReturnPassSpeedByLevel + 3, 0.01f, 0.1f, 5.f, "%.2f");
 				ImGui::TreePop();
 			}
-			if (ImGui::TreeNode("AI"))
+			ImGui::TextDisabled("How the bots think (levels, characters, tackles, sneaks): the AI Manager object.");
+			if (manager.FindAiManager() == nullptr)
+			{
+				ImGui::TextColored(ImVec4(1.f, 0.75f, 0.3f, 1.f), "No AI Manager in the scene: the AI uses the defaults (GameObject > AI Manager).");
+			}
+			if (ImGui::TreeNode("Clock"))
+			{
+				changed |= ImGui::DragFloat("Start (s)", &manager.DecisionTimeStart, 0.05f, 0.3f, 10.f, "%.2f");
+				changed |= ImGui::DragFloat("Mid (s)", &manager.DecisionTimeMid, 0.05f, 0.3f, 10.f, "%.2f");
+				changed |= ImGui::DragFloat("Min (s)", &manager.DecisionTimeMin, 0.05f, 0.3f, 10.f, "%.2f");
+				changed |= ImGui::DragInt("Shrinks from pass", &manager.ClockShrinkStartPass, 1.f, 0, 1000);
+				changed |= ImGui::DragInt("Mid at pass", &manager.ClockMidPass, 1.f, 1, 1000);
+				changed |= ImGui::DragInt("Min at pass", &manager.ClockMinPass, 1.f, 1, 1000);
+				ImGui::TreePop();
+			}
+			if (ImGui::TreeNode("Endless"))
+			{
+				changed |= ImGui::Checkbox("Six zones in ENDLESS too", &manager.EndlessZoneLayout);
+				ImGui::SetItemTooltip("Off: team-mates in a fan ahead along the run, so most passes go forward.\nOn: the six zones (Teams and layout) round the run direction; the back ones are kept off the zone.");
+				ImGui::BeginDisabled(manager.EndlessZoneLayout);
+				changed |= ImGui::SliderFloat("Team-mates within", &manager.EndlessSpreadHalfAngle, 10.f, 120.f, "+-%.0f deg");
+				ImGui::SetItemTooltip("Team-mates stand within this angle of the run direction, so most passes go forward.");
+				ImGui::EndDisabled();
+				changed |= ImGui::DragFloat("Min. gap to the zone (cm)", &manager.EndlessMinZoneGap, 10.f, 100.f, 5000.f, "%.0f");
+				changed |= ImGui::Checkbox("Stands go with the run", &manager.EndlessStands);
+				ImGui::SetItemTooltip("The scene's stands repeat along the run, the run goes between them,\nand the grass is only grown between them.");
+				changed |= ImGui::DragFloat("Stands ahead (cm)", &manager.StandsAhead, 100.f, 0.f, 300000.f, "%.0f");
+				ImGui::SetItemTooltip("The copy that falls out of range behind reappears this far ahead.\nFar enough, and it appears where the stand is only a few pixels tall.");
+				changed |= ImGui::DragFloat("Stands behind (cm)", &manager.StandsBehind, 100.f, 0.f, 100000.f, "%.0f");
+				changed |= ImGui::Checkbox("FREE PLAY on the endless field", &manager.FreePlayEndless);
+				ImGui::SetItemTooltip("On: free play has no edge and no painted lines; between stands they repeat\nStands ahead far both ways, and you and the ball stay between them.\nOff: free play on the pitch.");
+				ImGui::TextDisabled("The sun ahead of the run: Grass and rendering, Sun and sky.");
+				ImGui::TextDisabled("Zone speed and start distance: on the Dead Zone object.");
+				ImGui::TreePop();
+			}
+			if (ImGui::TreeNode("Player model"))
+			{
+				ImGui::TextDisabled("A glTF model (.gltf, .glb) the bots wear instead of the code-built figure, bent by");
+				ImGui::TextDisabled("the same poses. Put the files in assets/models. Colours come from the kit.");
+				const std::vector<std::string> files = playermodel::ListModelFiles();
+				auto pickFile = [&](const char* label, std::string& path, const char* none)
+				{
+					bool picked = false;
+					if (ImGui::BeginCombo(label, path.empty() ? none : path.c_str()))
+					{
+						if (ImGui::Selectable(none, path.empty()))
+						{
+							path.clear();
+							picked = true;
+						}
+						for (const std::string& file : files)
+						{
+							if (ImGui::Selectable(file.c_str(), file == path))
+							{
+								path = file;
+								picked = true;
+							}
+						}
+						ImGui::EndCombo();
+					}
+					return picked;
+				};
+				changed |= pickFile("Model", manager.PlayerModel, "(the code-built figure)");
+				if (files.empty())
+				{
+					ImGui::TextDisabled("No model files in assets/models yet.");
+				}
+				ImGui::BeginDisabled(manager.PlayerModel.empty());
+				changed |= pickFile("Hair", manager.HairModel, "(none)");
+				ImGui::SetItemTooltip("A separate hair file made for the same model: it follows the head.");
+				changed |= ImGui::ColorEdit3("Hair colour", &manager.HairColor.x);
+				changed |= ImGui::DragFloat("Height (cm)", &manager.PlayerModelHeight, 0.5f, 0.f, 400.f, manager.PlayerModelHeight > 0.f ? "%.1f" : "as modelled");
+				ImGui::SetItemTooltip("Feet to the top of the head. The figure takes the model's measurements either way.");
+				static const float kTurns[] = { 0.f, 90.f, 180.f, -90.f };
+				static const char* const kTurnNames[] = { "as glTF (facing +Z)", "90 degrees", "180 degrees", "-90 degrees" };
+				int turn = 0;
+				for (int i = 0; i < 4; ++i)
+				{
+					turn = std::fabs(manager.PlayerModelTurn - kTurns[i]) < 1.f ? i : turn;
+				}
+				if (ImGui::Combo("Turn", &turn, kTurnNames, 4))
+				{
+					manager.PlayerModelTurn = kTurns[turn];
+					changed = true;
+				}
+				ImGui::SetItemTooltip("For a model that does not face glTF's front: if the bots run sideways or backwards.");
+				ImGui::EndDisabled();
+				ImGui::TextWrapped("%s", playermodel::GetStatus().c_str());
+				const std::vector<std::string>& report = playermodel::GetReport();
+				if (!report.empty() && ImGui::TreeNode("How it was fitted"))
+				{
+					for (const std::string& line : report)
+					{
+						ImGui::TextUnformatted(line.c_str());
+					}
+					ImGui::TreePop();
+				}
+				ImGui::TreePop();
+			}
+			if (ImGui::TreeNode("Player and scan"))
+			{
+				changed |= ImGui::SliderFloat("Scan angle", &manager.ScanAngle, 10.f, 120.f, "%.0f deg");
+				changed |= ImGui::SliderFloat("Scan speed", &manager.ScanSpeed, 1.f, 30.f);
+				changed |= ImGui::DragFloat("Eye height (cm)", &manager.EyeHeight, 1.f, 50.f, 250.f, "%.0f");
+				changed |= ImGui::DragFloat("Ball distance (cm)", &manager.HoldDistance, 1.f, 20.f, 200.f, "%.0f");
+				ImGui::TreePop();
+			}
+
+			if (scene.IsPlaying())
+			{
+				ImGui::SeparatorText("Now");
+				ImGui::Text("Level %d (%s)   passes %d   lives %d", manager.GetLevel() + 1, GameManagerComponent::GetLevelName(manager.GetLevel()),
+					manager.GetPassesCompleted(), manager.GetLivesLeft());
+			}
+			else
+			{
+				const std::string problem = manager.GetSetupProblem();
+				if (problem.empty())
+				{
+					ImGui::TextDisabled("Ready: press Play (Ctrl+P).");
+				}
+				else
+				{
+					ImGui::TextColored(ImVec4(1.f, 0.45f, 0.3f, 1.f), "%s", problem.c_str());
+				}
+			}
+			return changed;
+		}
+
+		bool DrawAiManager(AiManagerComponent& ai, const Scene& scene)
+		{
+			bool changed = false;
+			// The Game Manager runs the bots and referees; these are only their settings. Its counts and
+			// "try it" buttons are here for convenience.
+			GameManagerComponent* game = scene.FindComponent<GameManagerComponent>();
+			const bool playing = scene.IsPlaying() && game != nullptr && game->IsReady();
+			if (game != nullptr && game->FindAiManager() != &ai)
+			{
+				ImGui::TextColored(ImVec4(1.f, 0.75f, 0.3f, 1.f), "Not used: the Game Manager uses the first AI Manager in the scene.");
+			}
+
+			if (ImGui::TreeNode("Levels"))
 			{
 				ImGui::TextDisabled("How sharp the opponents are on each level (the AI debugger shows them think).");
 				static const char* const kLevelNames[5] = { "1 Beginner", "2 Amateur", "3 Semi-Pro", "4 Professional", "5 Championship" };
 				for (int level = 0; level < 5; ++level)
 				{
-					football::AiProfile& profile = manager.AiLevels[level];
+					football::AiProfile& profile = ai.Levels[level];
 					ImGui::PushID(level);
 					if (ImGui::TreeNode(kLevelNames[level]))
 					{
 						changed |= ImGui::SliderFloat("Reaction time (s)", &profile.ReactionTime, 0.f, 1.f, "%.2f");
 						ImGui::SetItemTooltip("They see the world as it was this long ago.");
 						changed |= ImGui::SliderFloat("Vision (+- deg)", &profile.VisionHalfAngle, 10.f, 180.f, "%.0f");
+						ImGui::SetItemTooltip("How wide their vision cone is: degrees either side of where the head points.");
+						float visionMetres = profile.VisionRange / 100.f;
+						if (ImGui::DragFloat("Vision range (m)", &visionMetres, 0.5f, 1.f, 500.f, "%.0f m"))
+						{
+							profile.VisionRange = visionMetres * 100.f;
+							changed = true;
+						}
+						ImGui::SetItemTooltip("How far every bot sees inside its cone (team-mates too). The pitch is 111 m long.\nF3 draws the selected bot's cone this long.");
+						changed |= ImGui::DragFloat("Head turn speed (deg/s)", &profile.HeadTurnRate, 5.f, 30.f, 2000.f, "%.0f");
+						ImGui::SetItemTooltip("How fast an opponent turns his head: to glance at his man, to find the ball.\nSlower = a longer moment you can pass while he looks away.");
 						changed |= ImGui::SliderFloat("Shoulder check every (s)", &profile.ShoulderCheckInterval, 0.3f, 10.f, "%.1f");
-						ImGui::SetItemTooltip("How often a marker glances at the man behind him. In between, he goes by where he last saw him.");
+						ImGui::SetItemTooltip("How often a marker glances at the man behind him: the wait from the end of one glance to\nthe start of the next (x 0.7-1.3 at random). In between, he goes by his memory of him.");
+						changed |= ImGui::DragFloatRange2("Glance lasts (s)", &profile.GlanceMin, &profile.GlanceMax, 0.01f, 0.05f, 5.f, "%.2f", "%.2f");
+						ImGui::SetItemTooltip("How long he looks at his man each time, at random between the two (counted from the start\nof the glance, so the head turning there is part of it). With \"Predicts his man for\" on, he\nlooks up to 0.4 s longer if he has not yet seen which way his man is running.\nHow fast the head gets there: Head turn speed. How often: Shoulder check every.");
+						changed |= ImGui::SliderFloat("Predicts his man for (s)", &profile.PredictManFor, 0.f, 2.f, profile.PredictManFor > 0.f ? "%.2f" : "off");
+						ImGui::SetItemTooltip("A marker remembers where he saw his man (every 0.1 s while looking) and guesses where he\nhas gone from the way he was moving, up to this far ahead. Off: he marks where he last saw him,\nand stops there until his next glance. A sudden change of direction fools him either way.\nAI debugger: Perception (guess, memory) and F3 > Beliefs.");
+						changed |= ImGui::DragFloat("Glances early when unsure (cm)", &profile.GlanceWhenUnsure, 5.f, 0.f, 3000.f, profile.GlanceWhenUnsure > 0.f ? "%.0f" : "only on the clock");
+						ImGui::SetItemTooltip("He looks back before his next shoulder check once his man could be this far from where he\nlast saw him (his speed x the time since). A man standing still never makes him unsure.\nMore glances: he finds his man sooner, but he is looking away from the ball more often.\nOff by default: in the tests it made the marking worse, not better.");
+						changed |= ImGui::SliderFloat("Catch-up sprint", &profile.CatchUpSprint, 0.f, 1.f, profile.CatchUpSprint > 0.f ? "+%.2f" : "off");
+						ImGui::SetItemTooltip("A marker his man has run away from sprints to get back: from \"Catch-up from\" off his spot,\nup to (1 + this) x his speed at \"flat out at\". Off: he never runs faster than a man making a run.");
+						changed |= ImGui::DragFloatRange2("Catch-up from / flat out at (cm)", &profile.CatchUpFrom, &profile.CatchUpFull, 5.f, 0.f, 5000.f, "%.0f", "%.0f");
+						ImGui::SetItemTooltip("Distances from the spot he marks from (not from his man; a tight marker's spot is already\n2 m in front of his man). Closer than the first: his normal speed. The sprint grows to the\nfull catch-up sprint at the second.");
+						changed |= ImGui::DragFloat("Slow down from (cm)", &profile.SlowFrom, 5.f, 0.f, 2000.f, profile.SlowFrom > 0.f ? "%.0f" : "as his speed needs");
+						ImGui::SetItemTooltip("A marker starts slowing down at least this far from his spot, evenly to a stop on it:\nclose in, gather, settle. 0: only as early as his speed needs (Marking > Markers brake in time),\nquicker onto the spot.");
 						changed |= ImGui::SliderFloat("Reads the eyes", &profile.ReadTheEyes, 0.f, 1.f, "%.2f");
 						ImGui::SetItemTooltip("How far a marker steps into the lane when the passer looks at his man.");
 						changed |= ImGui::DragFloat("Intercept range (cm)", &profile.InterceptRange, 5.f, 0.f, 3000.f, "%.0f");
+						ImGui::SetItemTooltip("How far a marker leaves his man to cut out a pass he can reach before the ball.");
+						changed |= ImGui::DragFloat("Reacts unseen within (cm)", &profile.ReactUnseenWithin, 5.f, 0.f, 2000.f, profile.ReactUnseenWithin > 0.f ? "%.0f" : "only by sight");
+						ImGui::SetItemTooltip("An opponent this close to the path of your pass goes for it even if he did not see\nyou play it (he hears the kick), a reaction time after it. Further away he has to see it.\nNot the ENDLESS chaser, nor one in a tackle; nobody on Beginner.");
 						changed |= ImGui::DragFloat("Team-mates look for space within (cm)", &profile.GetOpenRadius, 5.f, 0.f, 2000.f, "%.0f");
+						changed |= ImGui::DragFloat("Sneaks up after (s)", &profile.SneakAfter, 0.05f, 0.f, 20.f, profile.SneakAfter > 0.f ? "%.2f" : "never");
+						ImGui::SetItemTooltip("An opponent you have not looked at for this long creeps up to steal the ball\n(if he is close enough: Sneak and steal). 0: not on this level. E4s have their own time.");
 						if (ImGui::Button("Defaults"))
 						{
 							profile = football::GetDefaultProfile(level);
@@ -212,30 +392,127 @@ namespace ge
 					}
 					ImGui::PopID();
 				}
-				changed |= ImGui::Checkbox("Bot characters (random per run)", &manager.BotTypes);
-				ImGui::SetItemTooltip("Team-mates: F1 shields, F2 darts about, F3 runs one way, F4 arms crossed.\nOpponents: E1 side trap, E2 on the lane but slow, E3 hides behind.\nOff: everyone plays the plain way. The AI debugger shows who is what.");
-				changed |= ImGui::Checkbox("Think in parallel (job system)", &manager.ThinkInParallel);
-				int seed = (int)manager.RandomSeed;
-				if (ImGui::InputInt("Random seed (0: new every time)", &seed))
-				{
-					manager.RandomSeed = (unsigned)std::max(seed, 0);
-					changed = true;
-				}
-				if (manager.IsReady())
-				{
-					ImGui::Text("Thinking took %.3f ms last frame", manager.GetThinkMilliseconds());
-				}
 				ImGui::TreePop();
 			}
+
+			if (ImGui::TreeNode("Characters"))
+			{
+				changed |= ImGui::Checkbox("Bot characters (random per run)", &ai.BotTypes);
+				ImGui::SetItemTooltip("Off: everyone plays the plain way. The AI debugger shows who is what.");
+				changed |= ImGui::Checkbox("Bots are solid (they go round each other)", &ai.SolidBots);
+				ImGui::SetItemTooltip("A bot in the way has to be walked round, and bots that still meet are pushed apart.\nA team-mate shielding (F1, arms out) stands his ground: the opponent must go round him.\nOff: they walk through each other (as before).");
+				ImGui::TextDisabled("Spawn: layouts roll among the characters ticked (none ticked: plain).");
+				ImGui::TextDisabled("Speed: x the team's speed (which grows with the passes). Reaction: x the level's");
+				ImGui::TextDisabled("reaction time for opponents, x 0.15 s for team-mates; never under \"at least\".");
+				ImGui::BeginDisabled(!ai.BotTypes);
+				const auto drawCharacter = [&](bool opponent, int type, football::CharacterSettings& c, const char* name)
+				{
+					ImGui::PushID(opponent ? 100 + type : type);
+					const bool open = ImGui::TreeNode("##character", "%s%s", name, c.Spawn ? "" : "   (not spawned)");
+					if (open)
+					{
+						ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX());
+						ImGui::TextDisabled("%s", AiManagerComponent::GetDescription(opponent, type));
+						ImGui::PopTextWrapPos();
+						changed |= ImGui::Checkbox("Spawn", &c.Spawn);
+						changed |= ImGui::SliderFloat("Speed", &c.SpeedScale, 0.1f, 3.f, "x%.2f");
+						changed |= ImGui::SliderFloat("Reaction", &c.ReactionScale, 0.f, 3.f, "x%.2f");
+						changed |= ImGui::SliderFloat("Reaction at least", &c.ReactionMin, 0.f, 1.5f, "%.2f s");
+						if (!opponent && type == (int)football::FriendType::ArmsCrossed)
+						{
+							football::ArmsCrossedSettings& f4 = ai.ArmsCrossed;
+							ImGui::SeparatorText("Wakes up");
+							changed |= ImGui::Checkbox("Wakes up after a while", &f4.WakesUp);
+							ImGui::SetItemTooltip("Hands up, he runs into the emptiest space: the direction furthest from the\nthree opponents nearest to him. Until the next layout. Not on levels where nobody moves.");
+							ImGui::BeginDisabled(!f4.WakesUp);
+							changed |= ImGui::DragFloatRange2("After (s, random)", &f4.WakeAfterMin, &f4.WakeAfterMax, 0.05f, 0.f, 60.f, "min %.2f", "max %.2f");
+							ImGui::SetItemTooltip("From the layout (every reception lays everybody out again).");
+							changed |= ImGui::SliderFloat("Run speed", &f4.RunSpeedScale, 0.1f, 3.f, "x%.2f");
+							changed |= ImGui::DragFloat("Judges space (cm ahead)", &f4.LookAhead, 10.f, 50.f, 3000.f, "%.0f");
+							changed |= ImGui::DragFloat("New direction every (s)", &f4.Repick, 0.01f, 0.1f, 10.f, "%.2f");
+							ImGui::EndDisabled();
+						}
+						if (opponent && type == (int)football::EnemyType::Sneak)
+						{
+							ImGui::TextDisabled("How soon, how far, how fast he sneaks: Sneak and steal > E4.");
+						}
+						if (ImGui::SmallButton("Defaults"))
+						{
+							c = football::GetDefaultCharacter(opponent, type);
+							if (!opponent && type == (int)football::FriendType::ArmsCrossed)
+							{
+								ai.ArmsCrossed = football::ArmsCrossedSettings();
+							}
+							changed = true;
+						}
+						ImGui::TreePop();
+					}
+					ImGui::PopID();
+				};
+				ImGui::SeparatorText("Team-mates");
+				for (int type = 0; type < football::kFriendTypeCount; ++type)
+				{
+					drawCharacter(false, type, ai.Friends[type], football::ToString((football::FriendType)type));
+				}
+				ImGui::SeparatorText("Opponents");
+				for (int type = 0; type < football::kRolledEnemyTypeCount; ++type)
+				{
+					drawCharacter(true, type, ai.Enemies[type], football::ToString((football::EnemyType)type));
+				}
+				ImGui::EndDisabled();
+
+				ImGui::SeparatorText("ENDLESS");
+				football::ChaserSettings& chaser = ai.Chaser;
+				ImGui::PushID("chaser");
+				if (ImGui::TreeNode("##chaser", "Chaser%s", chaser.Spawn ? "" : "   (not spawned)"))
+				{
+					ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX());
+					ImGui::TextDisabled("%s", AiManagerComponent::GetDescription(true, (int)football::EnemyType::Chaser));
+					ImGui::PopTextWrapPos();
+					changed |= ImGui::Checkbox("Spawn", &chaser.Spawn);
+					changed |= ImGui::DragFloat("Speed (cm/s)", &chaser.Speed, 5.f, 0.f, 3000.f, "%.0f");
+					ImGui::SetItemTooltip("You walk at 600 and dash at 1200; the dead zone moves at its own speed.");
+					changed |= ImGui::DragFloatRange2("Spawns behind you (cm)", &chaser.SpawnDistanceMin, &chaser.SpawnDistanceMax, 10.f, 300.f, 20000.f, "min %.0f", "max %.0f");
+					ImGui::SetItemTooltip("Random between the two, a little to one side; never behind the dead zone.");
+					changed |= ImGui::DragFloatRange2("Next one after (s)", &chaser.RespawnDelayMin, &chaser.RespawnDelayMax, 0.05f, 0.f, 120.f, "min %.1f", "max %.1f");
+					ImGui::SetItemTooltip("Random between the two: after its tackle, after falling too far behind, and before the first.");
+					changed |= ImGui::DragFloat("Gives up behind (cm)", &chaser.GiveUpDistance, 10.f, 0.f, 30000.f, "%.0f");
+					changed |= ImGui::SliderFloat("Reaction", &chaser.ReactionScale, 0.f, 3.f, "x%.2f");
+					ImGui::TextDisabled("Its tackle is the ordinary one (Tackles), always, never a fake.");
+					if (ImGui::SmallButton("Defaults##chaser"))
+					{
+						chaser = football::ChaserSettings();
+						changed = true;
+					}
+					if (playing)
+					{
+						if (ImGui::SmallButton("Send one now"))
+						{
+							game->RequestChaser();
+						}
+						const GameManagerComponent::ChaserStats& stats = game->GetChaserStats();
+						ImGui::Text("Spawned %d   tackles %d   won %d   dodged %d   missed %d   gave up %d", stats.Spawned, stats.Tackles, stats.Won, stats.Dodged, stats.Missed, stats.GaveUp);
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Reset##chaserstats"))
+						{
+							game->ResetChaserStats();
+						}
+					}
+					ImGui::TreePop();
+				}
+				ImGui::PopID();
+				ImGui::TreePop();
+			}
+
 			if (ImGui::TreeNode("Tackles"))
 			{
-				football::TackleSettings& t = manager.Tackles;
+				football::TackleSettings& t = ai.Tackles;
 				changed |= ImGui::Checkbox("Opponents tackle", &t.Enabled);
 				ImGui::BeginDisabled(!t.Enabled);
 				changed |= ImGui::SliderInt("From level", &t.FromLevel, 1, 5);
 				ImGui::SetItemTooltip("The first level with tackles (1 = Beginner). ENDLESS always has them.");
 				ImGui::TextUnformatted("Who tackles:");
-				static const char* const kTypeLabels[football::kEnemyTypeCount] = { "plain", "E1", "E2", "E3" };
+				static const char* const kTypeLabels[football::kEnemyTypeCount] = { "plain", "E1", "E2", "E3", "E4", "chaser" };
 				for (int type = 0; type < football::kEnemyTypeCount; ++type)
 				{
 					ImGui::SameLine();
@@ -269,84 +546,241 @@ namespace ge
 				ImGui::EndDisabled();
 				ImGui::TextDisabled("The dash's invincibility is on the Player.");
 
-				if (scene.IsPlaying())
+				if (playing)
 				{
 					ImGui::SeparatorText("Try it (the nearest opponent, while you have the ball)");
 					if (ImGui::Button("Tackle now"))
 					{
-						manager.RequestTackle(false);
+						game->RequestTackle(false);
 					}
 					ImGui::SameLine();
 					if (ImGui::Button("Fake crouch now"))
 					{
-						manager.RequestTackle(true);
+						game->RequestTackle(true);
 					}
-					const GameManagerComponent::TackleStats& stats = manager.GetTackleStats();
+					const GameManagerComponent::TackleStats& stats = game->GetTackleStats();
 					ImGui::Text("Crouches %d (fakes %d)   won %d   dodged %d   missed %d", stats.Crouches, stats.Fakes, stats.Won, stats.Dodged, stats.Missed);
 					ImGui::SameLine();
 					if (ImGui::SmallButton("Reset"))
 					{
-						manager.ResetTackleStats();
+						game->ResetTackleStats();
 					}
 				}
 				ImGui::TreePop();
 			}
-			if (ImGui::TreeNode("Clock"))
-			{
-				changed |= ImGui::DragFloat("Start (s)", &manager.DecisionTimeStart, 0.05f, 0.3f, 10.f, "%.2f");
-				changed |= ImGui::DragFloat("Mid (s)", &manager.DecisionTimeMid, 0.05f, 0.3f, 10.f, "%.2f");
-				changed |= ImGui::DragFloat("Min (s)", &manager.DecisionTimeMin, 0.05f, 0.3f, 10.f, "%.2f");
-				changed |= ImGui::DragInt("Shrinks from pass", &manager.ClockShrinkStartPass, 1.f, 0, 1000);
-				changed |= ImGui::DragInt("Mid at pass", &manager.ClockMidPass, 1.f, 1, 1000);
-				changed |= ImGui::DragInt("Min at pass", &manager.ClockMinPass, 1.f, 1, 1000);
-				ImGui::TreePop();
-			}
-			if (ImGui::TreeNode("Endless"))
-			{
-				changed |= ImGui::Checkbox("Six zones in ENDLESS too", &manager.EndlessZoneLayout);
-				ImGui::SetItemTooltip("Off: team-mates in a fan ahead along the run, so most passes go forward.\nOn: the six zones (Teams and layout) round the run direction; the back ones are kept off the zone.");
-				ImGui::BeginDisabled(manager.EndlessZoneLayout);
-				changed |= ImGui::SliderFloat("Team-mates within", &manager.EndlessSpreadHalfAngle, 10.f, 120.f, "+-%.0f deg");
-				ImGui::SetItemTooltip("Team-mates stand within this angle of the run direction, so most passes go forward.");
-				ImGui::EndDisabled();
-				changed |= ImGui::DragFloat("Min. gap to the zone (cm)", &manager.EndlessMinZoneGap, 10.f, 100.f, 5000.f, "%.0f");
-				changed |= ImGui::Checkbox("Stands go with the run", &manager.EndlessStands);
-				ImGui::SetItemTooltip("The scene's stands repeat along the run, the run goes between them,\nand the grass is only grown between them.");
-				changed |= ImGui::DragFloat("Stands ahead (cm)", &manager.StandsAhead, 100.f, 0.f, 300000.f, "%.0f");
-				ImGui::SetItemTooltip("The copy that falls out of range behind reappears this far ahead.\nFar enough, and it appears where the stand is only a few pixels tall.");
-				changed |= ImGui::DragFloat("Stands behind (cm)", &manager.StandsBehind, 100.f, 0.f, 100000.f, "%.0f");
-				changed |= ImGui::Checkbox("FREE PLAY on the endless field", &manager.FreePlayEndless);
-				ImGui::SetItemTooltip("On: free play has no edge and no painted lines; between stands they repeat\nStands ahead far both ways, and you and the ball stay between them.\nOff: free play on the pitch.");
-				ImGui::TextDisabled("The sun ahead of the run: Grass and rendering, Sun and sky.");
-				ImGui::TextDisabled("Zone speed and start distance: on the Dead Zone object.");
-				ImGui::TreePop();
-			}
-			if (ImGui::TreeNode("Player and scan"))
-			{
-				changed |= ImGui::SliderFloat("Scan angle", &manager.ScanAngle, 10.f, 120.f, "%.0f deg");
-				changed |= ImGui::SliderFloat("Scan speed", &manager.ScanSpeed, 1.f, 30.f);
-				changed |= ImGui::DragFloat("Eye height (cm)", &manager.EyeHeight, 1.f, 50.f, 250.f, "%.0f");
-				changed |= ImGui::DragFloat("Ball distance (cm)", &manager.HoldDistance, 1.f, 20.f, 200.f, "%.0f");
-				ImGui::TreePop();
-			}
 
-			if (scene.IsPlaying())
+			if (ImGui::TreeNode("Sneak and steal"))
 			{
-				ImGui::SeparatorText("Now");
-				ImGui::Text("Level %d (%s)   passes %d   lives %d", manager.GetLevel() + 1, GameManagerComponent::GetLevelName(manager.GetLevel()),
-					manager.GetPassesCompleted(), manager.GetLivesLeft());
-			}
-			else
-			{
-				const std::string problem = manager.GetSetupProblem();
-				if (problem.empty())
+				football::SneakSettings& n = ai.Sneak;
+				ImGui::TextDisabled("An opponent you have not looked at for a while creeps up behind you and pokes the ball away.");
+				ImGui::TextDisabled("How long \"a while\" is: Levels > Sneaks up after (E4s: below). One opponent at a time.");
+				changed |= ImGui::Checkbox("Opponents sneak up", &n.Enabled);
+				ImGui::BeginDisabled(!n.Enabled);
+
+				ImGui::SeparatorText("When");
+				changed |= ImGui::DragFloat("Only from within (cm)", &n.Range, 10.f, 0.f, 5000.f, "%.0f");
+				ImGui::SetItemTooltip("Further away than this he does not try.");
+				changed |= ImGui::SliderFloat("Looking at him within", &n.LookedAtAngle, 5.f, 90.f, "+-%.0f deg");
+				ImGui::SetItemTooltip("Your view (scan included) this close to him counts as looking at him.\nHe judges it from what he saw, a reaction time ago.");
+				changed |= ImGui::DragFloat("Cooldown (s)", &n.Cooldown, 0.05f, 0.f, 30.f, "%.2f");
+
+				ImGui::SeparatorText("How");
+				changed |= ImGui::SliderFloat("Speed", &n.SpeedScale, 0.2f, 3.f, "x%.2f");
+				ImGui::SetItemTooltip("Of the opponents' speed, while creeping up into the blind spot behind you.");
+				changed |= ImGui::DragFloat("Pokes from (cm)", &n.PokeFrom, 1.f, 50.f, 400.f, "%.0f");
+				changed |= ImGui::DragFloat("Poke time (s)", &n.PokeTime, 0.01f, 0.05f, 1.f, "%.2f");
+				changed |= ImGui::DragFloat("Poke distance (cm)", &n.PokeDistance, 1.f, 0.f, 300.f, "%.0f");
+				changed |= ImGui::DragFloat("Reach (cm)", &n.Reach, 1.f, 0.f, 200.f, "%.0f");
+				changed |= ImGui::DragFloat("Recovery (s)", &n.Recovery, 0.01f, 0.f, 3.f, "%.2f");
+				changed |= ImGui::Checkbox("A poke you see misses", &n.SeenStealsFail);
+				ImGui::SetItemTooltip("Looking at him when he pokes, you shield the ball (the referee's view, not his).");
+
+				ImGui::SeparatorText("Caught looking");
+				changed |= ImGui::DragFloat("Tackles at once within (cm)", &n.CommitDistance, 5.f, 0.f, 1000.f, "%.0f");
+				ImGui::SetItemTooltip("Caught this close, he goes in with an ordinary tackle (crouch, studs, lunge: Tackles).");
+				changed |= ImGui::Checkbox("Further away: keeps going and tackles", &n.KeepGoingWhenCaught);
+				ImGui::SetItemTooltip("On: once you have seen him he stops hiding, runs straight at you and tackles when close\n(with the crouch, so you can still dash or pass). Off: he freezes, looks away and goes back.");
+				if (n.KeepGoingWhenCaught)
 				{
-					ImGui::TextDisabled("Ready: press Play (Ctrl+P).");
+					changed |= ImGui::SliderFloat("Charge speed", &n.ChargeSpeedScale, 0.2f, 3.f, "x%.2f");
+					ImGui::SetItemTooltip("Of the opponents' speed (E4s x their own speed too).");
+					changed |= ImGui::DragFloat("Gives up after (s)", &n.ChargeTime, 0.05f, 0.f, 30.f, "%.2f");
+					ImGui::SetItemTooltip("If he has not got close enough to tackle by then, or you get well away, he goes back to his man.");
 				}
 				else
 				{
-					ImGui::TextColored(ImVec4(1.f, 0.45f, 0.3f, 1.f), "%s", problem.c_str());
+					changed |= ImGui::DragFloat("Freezes for (s)", &n.FreezeTime, 0.01f, 0.f, 5.f, "%.2f");
+					ImGui::SetItemTooltip("He stops dead and looks away, then goes back to his man.");
 				}
+
+				ImGui::SeparatorText("Footsteps");
+				changed |= ImGui::Checkbox("You can hear him", &n.Footsteps);
+				ImGui::SameLine();
+				ImGui::SetNextItemWidth(120.f);
+				changed |= ImGui::SliderFloat("Volume", &n.FootstepVolume, 0.f, 1.f, "%.2f");
+				ImGui::SetItemTooltip("From where he is: one behind you is heard behind you, louder as he comes.");
+
+				ImGui::SeparatorText("E4 (sneaks up)");
+				changed |= ImGui::DragFloat("Goes after (s)", &n.E4After, 0.05f, 0.f, 20.f, n.E4After > 0.f ? "%.2f" : "never");
+				ImGui::SetItemTooltip("Every level where the bots move, ENDLESS too.");
+				changed |= ImGui::SliderFloat("Range", &n.E4RangeScale, 0.1f, 4.f, "x%.2f");
+				changed |= ImGui::SliderFloat("Speed##E4", &n.E4SpeedScale, 0.2f, 3.f, "x%.2f");
+				changed |= ImGui::SliderFloat("Cooldown##E4", &n.E4CooldownScale, 0.f, 2.f, "x%.2f");
+				ImGui::EndDisabled();
+
+				if (playing)
+				{
+					ImGui::SeparatorText("Try it (the nearest opponent behind you, while you have the ball)");
+					if (ImGui::Button("Sneak now"))
+					{
+						game->RequestSneak();
+					}
+					const GameManagerComponent::SneakStats& stats = game->GetSneakStats();
+					ImGui::Text("Started %d   caught %d   tackled after being seen %d   gave up %d", stats.Started, stats.Caught, stats.Committed, stats.GaveUp);
+					ImGui::Text("Pokes %d   stolen %d   shielded %d   dodged %d   missed %d", stats.Pokes, stats.Won, stats.Shielded, stats.Dodged, stats.Missed);
+					ImGui::SameLine();
+					if (ImGui::SmallButton("Reset##sneak"))
+					{
+						game->ResetSneakStats();
+					}
+				}
+				ImGui::TreePop();
+			}
+
+			if (ImGui::TreeNode("Enemy team rules"))
+			{
+				football::TeamRulesSettings& t = ai.TeamRules;
+				ImGui::TextDisabled("The opponents as a team: decided once a frame before they think, handed out as orders.");
+				ImGui::TextDisabled("AI debugger (an opponent): Covering, MarkSpot; the tree's \"Cover the free man\" branch.");
+				changed |= ImGui::SliderInt("From level", &t.FromLevel, 1, 5);
+				ImGui::SetItemTooltip("The first level the opponents play as a team (ENDLESS always does).");
+				changed |= ImGui::Checkbox("Cover the free man", &t.CoverFreeMan);
+				ImGui::SetItemTooltip("When a marker leaves his man to sneak up or tackle, the nearest other marker stands\nbetween his own man and the free one until the marker is back.");
+				ImGui::BeginDisabled(!t.CoverFreeMan);
+				changed |= ImGui::DragFloat("Covers from within (cm)", &t.CoverWithin, 10.f, 0.f, 5000.f, "%.0f");
+				ImGui::SetItemTooltip("A marker further than this from the gap (halfway between the two men) does not go.");
+				changed |= ImGui::SliderFloat("Leans to the shorter pass", &t.CoverLean, 0.f, 1.f, "%.2f");
+				ImGui::SetItemTooltip("0: exactly halfway between the two lanes. More: closer to the man nearer the passer.");
+				ImGui::EndDisabled();
+				changed |= ImGui::Checkbox("One attack at a time", &t.OneAttackAtATime);
+				ImGui::SetItemTooltip("At most one opponent sneaks up or tackles at once; the rest keep their marks.\nOne who starts in the same moment as another stands down (his crouch becomes a fake).");
+				changed |= ImGui::Checkbox("Swap marks", &t.SwapMarks);
+				ImGui::SetItemTooltip("Two markers whose men have crossed hand them over instead of running across each other.");
+				ImGui::BeginDisabled(!t.SwapMarks);
+				changed |= ImGui::DragFloat("Swap if it saves (cm)", &t.SwapGain, 10.f, 0.f, 3000.f, "%.0f");
+				ImGui::SetItemTooltip("Between the two of them: less and they swap back and forth.");
+				changed |= ImGui::SliderFloat("Looks for a swap every (s)", &t.SwapEvery, 0.1f, 3.f, "%.2f");
+				ImGui::EndDisabled();
+				if (game != nullptr)
+				{
+					const football::TeamRulesStats& stats = game->GetTeamRulesStats();
+					ImGui::Text("This run: %d covers, %d stood down, %d swaps", stats.Covers, stats.StandDowns, stats.Swaps);
+				}
+				ImGui::TreePop();
+			}
+
+			if (ImGui::TreeNode("Marking"))
+			{
+				ImGui::TextDisabled("How opponents run to the spot they mark from.");
+				changed |= ImGui::Checkbox("Markers brake in time", &ai.Marking.BrakeInTime);
+				ImGui::SetItemTooltip("An opponent slows down early enough to stop on his spot, however fast he was running\n(catching up, closing down, stepping into the lane).\nOff: as before. Full speed until 80 cm off it, which a sprint cannot stop in: he runs\npast it and comes back.");
+				ImGui::TreePop();
+			}
+
+			if (ImGui::TreeNode("Listening"))
+			{
+				football::ListenSettings& l = ai.Listen;
+				ImGui::TextDisabled("A marker not watching his man still hears him go: a moment after his man starts a run,");
+				ImGui::TextDisabled("stops or turns, he knows roughly where he is and which way he is going.");
+				ImGui::TextDisabled("AI debugger (an opponent): HeardAgo (s since, while it is what he goes by).");
+				changed |= ImGui::Checkbox("Markers hear their man's runs", &l.Enabled);
+				ImGui::SetItemTooltip("Off: as before. Between glances he only has his guess from the last sighting.");
+				ImGui::BeginDisabled(!l.Enabled);
+				changed |= ImGui::DragFloat("Told after (s)", &l.Delay, 0.01f, 0.f, 10.f, "%.2f");
+				ImGui::SetItemTooltip("After the change of run. Another change before then puts it off again.\nThe opponent marking him hears it (the nearest one, if several).");
+				changed |= ImGui::DragFloat("Told again while running every (s)", &l.RepeatEvery, 0.01f, 0.f, 10.f, l.RepeatEvery > 0.f ? "%.2f" : "only changes of run");
+				ImGui::SetItemTooltip("While his man keeps on the same run, the marker is told again this often where he has got\nto (at once, no delay), so the spot he marks from keeps up with him instead of trailing\nbehind where he was. 0: only starts, stops and turns are told.");
+				changed |= ImGui::SliderFloat("Direction off by up to (deg)", &l.AngleError, 0.f, 180.f, "%.0f");
+				changed |= ImGui::DragFloat("Position off by up to (cm)", &l.PositionError, 5.f, 0.f, 3000.f, "%.0f");
+				changed |= ImGui::DragFloat("Carries the run on for (s)", &l.GuessAhead, 0.01f, 0.f, 5.f, "%.2f");
+				ImGui::SetItemTooltip("How far ahead of where he was told he guesses, the way he was told he went.\nUntil he sees his man again.");
+				changed |= ImGui::DragFloat("Running from (cm/s)", &l.RunSpeed, 5.f, 10.f, 2000.f, "%.0f");
+				ImGui::SetItemTooltip("Faster than this a team-mate is running; slower, he has stopped (that is heard too).");
+				changed |= ImGui::SliderFloat("A turn of at least (deg)", &l.TurnAngle, 5.f, 180.f, "%.0f");
+				ImGui::SetItemTooltip("Turning this sharply while running counts as a new run.");
+				ImGui::EndDisabled();
+				if (game != nullptr)
+				{
+					ImGui::Text("This run: %d runs heard", game->GetListenTells());
+				}
+				ImGui::TreePop();
+			}
+
+			if (ImGui::TreeNode("Team-mates: crossing runs"))
+			{
+				football::CrossSettings& x = ai.Cross;
+				ImGui::TextDisabled("Two team-mates close together swap places, both running through the point between them.");
+				ImGui::TextDisabled("Their markers then sort out who takes whom (Enemy team rules > Swap marks).");
+				ImGui::TextDisabled("AI debugger (a team-mate): Crossing; the tree's \"Cross with a team-mate\" branch.");
+				changed |= ImGui::Checkbox("Team-mates make crossing runs", &x.Enabled);
+				ImGui::SetItemTooltip("Plain team-mates, F1s and F2s, while you have the ball, on levels where they move.");
+				ImGui::BeginDisabled(!x.Enabled);
+				changed |= ImGui::DragFloat("Within (cm)", &x.Within, 10.f, 100.f, 5000.f, "%.0f");
+				ImGui::SetItemTooltip("Two team-mates this close may cross.");
+				changed |= ImGui::SliderFloat("Chance", &x.Chance, 0.f, 1.f, "%.2f");
+				ImGui::SetItemTooltip("Each check, for each pair close enough.");
+				changed |= ImGui::DragFloat("Check every (s)", &x.CheckEvery, 0.05f, 0.05f, 30.f, "%.2f");
+				changed |= ImGui::DragFloat("Before crossing again (s)", &x.Cooldown, 0.1f, 0.f, 60.f, "%.1f");
+				changed |= ImGui::SliderFloat("Speed", &x.SpeedScale, 0.5f, 2.5f, "x%.2f");
+				ImGui::SetItemTooltip("Of the team's speed.");
+				changed |= ImGui::DragFloat("A crossing run ends after (s)", &x.MaxTime, 0.05f, 0.2f, 10.f, "%.2f");
+				changed |= ImGui::DragFloat("Pass apart (cm)", &x.PassApart, 5.f, 0.f, 1000.f, "%.0f");
+				ImGui::SetItemTooltip("Between their two lines: each keeps to his right, so they pass shoulder to shoulder.\n0: straight at each other (they meet head-on in the middle and push).");
+				ImGui::EndDisabled();
+				if (game != nullptr)
+				{
+					ImGui::Text("This run: %d crossing runs", game->GetCrossRuns());
+				}
+				ImGui::TreePop();
+			}
+
+			if (ImGui::TreeNode("Team-mates: cuts"))
+			{
+				football::CutSettings& c = ai.Cuts;
+				ImGui::TextDisabled("A plain team-mate or an F2 waits for the man marking him to look away, then runs into space.");
+				ImGui::TextDisabled("AI debugger (a team-mate): MarkerWatching, Cutting, CutCount; the tree's \"Cut\" branch.");
+				changed |= ImGui::Checkbox("Team-mates cut when their marker looks away", &c.Enabled);
+				ImGui::SetItemTooltip("Off: as before. They pick a new spot on a timer (F2s every 1-3 s), whoever is looking.");
+				ImGui::BeginDisabled(!c.Enabled);
+				changed |= ImGui::DragFloat("Marker within (cm)", &c.MarkerWithin, 10.f, 0.f, 5000.f, "%.0f");
+				ImGui::SetItemTooltip("A marker further away than this is not worth waiting for.");
+				changed |= ImGui::SliderFloat("He watched me for at least (s)", &c.MinWatched, 0.f, 1.f, "%.2f");
+				ImGui::SetItemTooltip("A look that only sweeps past him does not count.\nHow soon he goes after: the team-mate's reaction (Characters: x 0.15 s).");
+				changed |= ImGui::SliderFloat("Cut speed", &c.SpeedScale, 0.5f, 2.5f, "x%.2f");
+				ImGui::SetItemTooltip("Of the team's speed.");
+				changed |= ImGui::SliderFloat("Away from the marker counts", &c.AwayFromMarker, 0.f, 2.f, "x%.2f");
+				ImGui::SetItemTooltip("Picking where to go: how much a spot far from his marker is worth, against an open\npassing lane. Spots still in the marker's eyes count less.");
+				changed |= ImGui::DragFloat("A cut ends after (s)", &c.MaxTime, 0.05f, 0.1f, 10.f, "%.2f");
+				changed |= ImGui::DragFloat("Between one man's cuts (s)", &c.Cooldown, 0.05f, 0.f, 30.f, "%.2f");
+				ImGui::SetItemTooltip("After a run he lets his marker's next looks go by for this long.");
+				changed |= ImGui::DragFloatRange2("F2 waits at a spot (s)", &c.WaitAtSpotMin, &c.WaitAtSpotMax, 0.05f, 0.f, 10.f, "%.2f", "%.2f");
+				ImGui::SetItemTooltip("An F2 who got to his spot stands there this long (at random between the two) before darting on.");
+				ImGui::EndDisabled();
+				ImGui::TreePop();
+			}
+
+			if (ImGui::TreeNode("Thinking"))
+			{
+				changed |= ImGui::Checkbox("Think in parallel (job system)", &ai.ThinkInParallel);
+				if (playing)
+				{
+					ImGui::Text("Thinking took %.3f ms last frame", game->GetThinkMilliseconds());
+				}
+				ImGui::TreePop();
+			}
+			if (game == nullptr)
+			{
+				ImGui::TextDisabled("No Game Manager in the scene: nothing uses these yet.");
 			}
 			return changed;
 		}
@@ -360,5 +794,6 @@ namespace ge
 		editor::RegisterInspector<PlayerComponent>("Player", [](PlayerComponent& player, const InspectorContext&) { return DrawPlayer(player); });
 		editor::RegisterInspector<DeadZoneComponent>("Dead Zone", [](DeadZoneComponent& zone, const InspectorContext&) { return DrawDeadZone(zone); });
 		editor::RegisterInspector<GameManagerComponent>("Game Manager", [](GameManagerComponent& manager, const InspectorContext& context) { return DrawGameManager(manager, context.SceneToShow); });
+		editor::RegisterInspector<AiManagerComponent>("AI Manager", [](AiManagerComponent& ai, const InspectorContext& context) { return DrawAiManager(ai, context.SceneToShow); });
 	}
 }

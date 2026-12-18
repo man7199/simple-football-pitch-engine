@@ -1,15 +1,19 @@
 #include "game/ScanPassGame.h"
 
+#include "ai/TreeLibrary.h"
 #include "audio/AudioSystem.h"
 #include "editor/Editor.h"
+#include "game/AiManager.h"
 #include "game/BallComponent.h"
 #include "game/BotComponent.h"
 #include "game/DeadZoneComponent.h"
 #include "game/Figure.h"
+#include "game/FootballAi.h"
 #include "game/FootballSounds.h"
 #include "game/GameInspectors.h"
 #include "game/GameManager.h"
 #include "game/PlayerComponent.h"
+#include "game/PlayerModel.h"
 #include "game/Prefabs.h"
 #include "game/SoundEvents.h"
 #include "editor/ImGuiLayer.h"
@@ -40,8 +44,12 @@ namespace ge
 		components.Register<BallComponent>("Ball");
 		components.Register<BotComponent>("Bot");
 		components.Register<GameManagerComponent>("Game Manager");
+		components.Register<AiManagerComponent>("AI Manager");
 		components.Register<DeadZoneComponent>("Dead Zone");
 		RegisterGameInspectors();
+		// The AI's conditions and actions by name, and its trees as written in code (the engine then
+		// loads any saved from the behaviour tree editor, assets/ai/*.tree.json).
+		football::RegisterAi(ai::TreeLibrary::Get());
 	}
 
 	void ScanPassGame::RegisterMeshes(GpuDevice& device, MeshLibrary& meshes)
@@ -60,6 +68,19 @@ namespace ge
 		m_Hud.SetFont(context.Ui != nullptr ? context.Ui->GetHudFont() : nullptr);
 	}
 
+	void ScanPassGame::Shutdown()
+	{
+		playermodel::Shutdown();
+	}
+
+	void ScanPassGame::UpdateAssets(Scene& scene)
+	{
+		if (m_Context.Device != nullptr)
+		{
+			playermodel::Update(scene, *m_Context.Device);
+		}
+	}
+
 	// ---------------------------------------------------------------------------------------------
 	// Editor
 	// ---------------------------------------------------------------------------------------------
@@ -76,6 +97,7 @@ namespace ge
 		prefab::CreateStadiumStands(scene, meshes, m_Context.Grass->GetSettings().FieldSizeY);
 		prefab::CreateDeadZone(scene, meshes, { -6500.f, 0.f });	// ENDLESS mode, behind a goal; the Game Manager picks it up
 		prefab::CreateGameManager(scene);
+		prefab::CreateAiManager(scene);
 	}
 
 	int ScanPassGame::UpgradeLoadedScene(Scene& scene)
@@ -153,7 +175,36 @@ namespace ge
 		{
 			GE_LOG("ENDLESS: stands ahead raised from 200 m to %.0f m (save the scene to keep it)", GameManagerComponent().StandsAhead / 100.f);
 		}
-		return upgraded + stands + scenery + managers;
+
+		// The AI's settings moved from the Game Manager to an AI Manager object of their own. A scene
+		// saved before that gets one, with the settings it had (the same keys); a scene with a Game
+		// Manager and no AI Manager at all gets one with the defaults.
+		int aiManagers = 0;
+		GameManagerComponent* gameManager = scene.FindComponent<GameManagerComponent>();
+		if (gameManager != nullptr && scene.FindComponent<AiManagerComponent>() == nullptr)
+		{
+			AiManagerComponent& ai = *prefab::CreateAiManager(scene).GetComponent<AiManagerComponent>();
+			if (const Json* legacy = gameManager->GetLegacyAiSettings())
+			{
+				SerializationContext context;
+				context.Meshes = m_Context.Meshes;
+				ai.Load(*legacy, context);
+				GE_LOG("Moved the AI settings from the Game Manager to a new AI Manager object (save the scene to keep it)");
+			}
+			else
+			{
+				GE_LOG("Added an AI Manager object with the default AI settings (save the scene to keep it)");
+			}
+			++aiManagers;
+		}
+		for (const std::unique_ptr<GameObject>& object : scene.GetObjects())
+		{
+			if (GameManagerComponent* manager = object->GetComponent<GameManagerComponent>())
+			{
+				manager->ClearLegacyAiSettings();
+			}
+		}
+		return upgraded + stands + scenery + managers + aiManagers;
 	}
 
 	GameObject& ScanPassGame::SpawnBot(Editor& editor, int side, int role)
@@ -211,6 +262,18 @@ namespace ge
 				editor.Select(prefab::CreateGameManager(scene).GetId());
 			}
 		}
+		if (ImGui::MenuItem("AI Manager"))
+		{
+			// One is enough too.
+			if (const AiManagerComponent* existing = scene.FindComponent<AiManagerComponent>())
+			{
+				editor.Select(existing->GetOwner()->GetId());
+			}
+			else
+			{
+				editor.Select(prefab::CreateAiManager(scene).GetId());
+			}
+		}
 		if (ImGui::MenuItem("Dead Zone (ENDLESS)"))
 		{
 			editor.Select(prefab::CreateDeadZone(scene, meshes, editor.FindSpawnPoint()).GetId());
@@ -262,7 +325,7 @@ namespace ge
 		{
 			return "ball";
 		}
-		if (object.GetComponent<GameManagerComponent>() != nullptr)
+		if (object.GetComponent<GameManagerComponent>() != nullptr || object.GetComponent<AiManagerComponent>() != nullptr)
 		{
 			return "manager";
 		}
@@ -477,8 +540,17 @@ namespace ge
 				break;
 			case SoundEvent::Tackle:
 				sound = Sound::Tackle;
-				params.Volume = 1.f;
+				params.Volume = 0.5f + 0.5f * strength;
 				params.PitchJitter = 0.04f;
+				break;
+			case SoundEvent::Footstep:
+				// Positional on purpose too: the steps of the opponent creeping up behind you come from
+				// behind you, louder as he gets closer.
+				sound = Sound::Footstep;
+				params.Volume = strength;
+				params.Pitch = 0.95f;
+				params.PitchJitter = 0.08f;
+				params.VolumeJitter = 0.1f;
 				break;
 			}
 			audio.Play(ToId(sound), params);

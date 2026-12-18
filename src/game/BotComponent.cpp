@@ -63,7 +63,7 @@ namespace ge
 		}
 	}
 
-	void BotComponent::Save(JsonValue& out, const SerializationContext& /*context*/) const
+	void BotComponent::Save(Json& out, const SerializationContext& /*context*/) const
 	{
 		out["side"] = ToString(Side);
 		out["role"] = ToString(Role);
@@ -72,7 +72,7 @@ namespace ge
 		out["kickStrength"] = KickStrength;
 	}
 
-	void BotComponent::Load(const JsonValue& in, const SerializationContext& /*context*/)
+	void BotComponent::Load(const Json& in, const SerializationContext& /*context*/)
 	{
 		std::string side = ToString(Side);
 		std::string role = ToString(Role);
@@ -133,11 +133,33 @@ namespace ge
 		return WrapDegrees((owner != nullptr ? owner->GetTransform().Yaw : 0.f) + m_HeadYaw);
 	}
 
-	void BotComponent::MoveToward(const DirectX::XMFLOAT2& target, float speed)
+	void BotComponent::Nudge(const DirectX::XMFLOAT2& offset)
 	{
+		GameObject* owner = GetOwner();
+		const float length = std::sqrt(offset.x * offset.x + offset.y * offset.y);
+		if (owner == nullptr || length <= 0.f)
+		{
+			return;
+		}
+		owner->GetTransform().Position.x += offset.x;
+		owner->GetTransform().Position.y += offset.y;
+		const float nx = offset.x / length;
+		const float ny = offset.y / length;
+		const float into = m_Velocity.x * nx + m_Velocity.y * ny;
+		if (into < 0.f)
+		{
+			m_Velocity.x -= nx * into;
+			m_Velocity.y -= ny * into;
+		}
+	}
+
+	void BotComponent::MoveToward(const DirectX::XMFLOAT2& target, float speed, bool brakeInTime, float slowFrom)
+	{
+		m_SlowFrom = slowFrom;
 		m_MoveTarget = target;
 		m_HasMoveTarget = true;
 		m_MaxSpeed = std::max(speed, 0.f);
+		m_BrakeInTime = brakeInTime;
 	}
 
 	void BotComponent::Update(float deltaSeconds)
@@ -160,8 +182,20 @@ namespace ge
 			const float distance = std::sqrt(dx * dx + dy * dy);
 			if (distance > 25.f)
 			{
-				// Ease off just before arriving so it does not overshoot and jitter around the spot.
-				const float scale = std::clamp(distance / 80.f, 0.3f, 1.f);
+				// Ease off just before arriving so it does not overshoot and jitter around the spot. Braking in
+				// time: no faster than the speed that still stops 25 cm off it, v^2 = 2 a d (the slowing down
+				// happens at kMaxAcceleration while it still wants to move; 80% of that, to have some spare).
+				float scale = std::clamp(distance / 80.f, 0.3f, 1.f);
+				if (m_BrakeInTime)
+				{
+					const float stoppable = std::sqrt(2.f * 0.8f * kMaxAcceleration * (distance - 25.f));
+					scale = m_MaxSpeed > 0.f ? std::min(stoppable / m_MaxSpeed, 1.f) : 0.f;
+				}
+				if (m_SlowFrom > 25.f && distance < m_SlowFrom)
+				{
+					// Slowing evenly from slowFrom: the speed that falls to nothing at 25 cm (v ~ sqrt(d)).
+					scale = std::min(scale, std::sqrt((distance - 25.f) / (m_SlowFrom - 25.f)));
+				}
 				inputX = dx / distance * scale;
 				inputY = dy / distance * scale;
 			}
@@ -215,12 +249,12 @@ namespace ge
 		{
 			const float wanted = WrapDegrees(YawTowards({ transform.Position.x, transform.Position.y }, m_LookTarget, transform.Yaw) - transform.Yaw);
 			const float clamped = std::clamp(wanted, -kMaxHeadYaw, kMaxHeadYaw);
-			const float step = kHeadTurnRate * deltaSeconds;
+			const float step = m_HeadTurnRate * deltaSeconds;
 			m_HeadYaw += std::clamp(clamped - m_HeadYaw, -step, step);
 		}
 		else
 		{
-			m_HeadYaw += std::clamp(-m_HeadYaw, -kHeadTurnRate * deltaSeconds, kHeadTurnRate * deltaSeconds);
+			m_HeadYaw += std::clamp(-m_HeadYaw, -m_HeadTurnRate * deltaSeconds, m_HeadTurnRate * deltaSeconds);
 		}
 
 		Animate(deltaSeconds);
@@ -235,17 +269,22 @@ namespace ge
 		GameObject* owner = GetOwner();
 		Scene* scene = owner != nullptr ? owner->GetScene() : nullptr;
 		MeshRenderer* renderer = owner != nullptr ? owner->GetComponent<MeshRenderer>() : nullptr;
-		if (scene == nullptr || !scene->IsPlaying() || renderer == nullptr || !figure::Has(*renderer))
+		if (scene == nullptr || !scene->IsPlaying())
 		{
 			return;
 		}
 
 		// The legs turn over once per stride, so the feet keep pace with the ground at any speed; the
-		// stride itself lengthens from a jog (~2.5 m/s) to a sprint (~6 m/s).
+		// stride itself lengthens from a jog (~2.5 m/s) to a sprint (~6 m/s). The phase runs with or
+		// without a figure to pose: the footsteps go by it (GetRunPhase).
 		const float speed = std::sqrt(m_Velocity.x * m_Velocity.x + m_Velocity.y * m_Velocity.y);
 		const float run = std::clamp((speed - 250.f) / 350.f, 0.f, 1.f);
 		const float stride = figure::GetStrideLength(run);
 		m_RunPhase = std::fmod(m_RunPhase + DirectX::XM_2PI * speed * deltaSeconds / stride, DirectX::XM_2PI);
+		if (renderer == nullptr || !figure::Has(*renderer))
+		{
+			return;
+		}
 
 		// Fade the motion in and out over about a fifth of a second, so starting and stopping do not snap.
 		const float wantedAmount = std::clamp(speed / 150.f, 0.f, 1.f);
@@ -258,8 +297,10 @@ namespace ge
 		const float ease = std::clamp(deltaSeconds * 8.f, 0.f, 1.f);
 		m_ShieldAmount += ((m_HeldPose == 1 ? 1.f : 0.f) - m_ShieldAmount) * ease;
 		m_FoldAmount += ((m_HeldPose == 2 ? 1.f : 0.f) - m_FoldAmount) * ease;
+		m_HandsUpAmount += ((m_HeldPose == 5 ? 1.f : 0.f) - m_HandsUpAmount) * ease;
 		figure::BlendShieldArms(pose, m_ShieldAmount);
 		figure::BlendFoldedArms(pose, m_FoldAmount);
+		figure::BlendHandsUp(pose, m_HandsUpAmount);
 		// The tackle's poses: the crouch eases in like the others (it is the tell, it should be seen
 		// coming), the lunge snaps in four times as fast.
 		m_CrouchAmount += ((m_HeldPose == 3 ? 1.f : 0.f) - m_CrouchAmount) * ease;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/JsonFwd.h"
 #include "scene/Component.h"
 
 #include <DirectXMath.h>
@@ -27,8 +28,8 @@ namespace ge
 
 		/** Sizes the wall mesh to WallWidth / WallHeight. */
 		void OnValidate() override;
-		void Save(JsonValue& out, const SerializationContext& context) const override;
-		void Load(const JsonValue& in, const SerializationContext& context) override;
+		void Save(Json& out, const SerializationContext& context) const override;
+		void Load(const Json& in, const SerializationContext& context) override;
 		void OnBeginPlay() override { m_Running = false; }
 
 		// ---- Settings ----

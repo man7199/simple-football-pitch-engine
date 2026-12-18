@@ -1,5 +1,6 @@
 #include "editor/Benchmark.h"
 
+#include "core/Json.h"
 #include "core/Log.h"
 
 #include <algorithm>
@@ -48,28 +49,28 @@ namespace ge
 			return 0.f;
 		}
 
-		void ReadOptional(const JsonValue& json, const char* key, std::optional<bool>& target)
+		void ReadOptional(const Json& json, const char* key, std::optional<bool>& target)
 		{
-			if (json.Has(key))
+			if (json.contains(key))
 			{
-				target = json.Get(key).AsBool(false);
+				target = JsonBool(JsonGet(json, key), false);
 			}
 		}
 
-		void ReadOptional(const JsonValue& json, const char* key, std::optional<int>& target)
+		void ReadOptional(const Json& json, const char* key, std::optional<int>& target)
 		{
-			if (json.Has(key))
+			if (json.contains(key))
 			{
-				target = json.Get(key).AsInt(0);
+				target = JsonInt(JsonGet(json, key), 0);
 			}
 		}
 
 		template <typename T>
-		void WriteOptional(JsonValue& json, const char* key, const std::optional<T>& value)
+		void WriteOptional(Json& json, const char* key, const std::optional<T>& value)
 		{
 			if (value.has_value())
 			{
-				json[key] = JsonValue(*value);
+				json[key] = Json(*value);
 			}
 		}
 
@@ -151,26 +152,26 @@ namespace ge
 		return plan;
 	}
 
-	JsonValue Benchmark::SavePlan(const Plan& plan)
+	Json Benchmark::SavePlan(const Plan& plan)
 	{
-		JsonValue json = JsonValue::Object();
+		Json json = Json::object();
 		json["warmupFrames"] = plan.WarmupFrames;
 		json["measureFrames"] = plan.MeasureFrames;
-		JsonValue shots = JsonValue::Array();
+		Json shots = Json::array();
 		for (const Shot& shot : plan.Shots)
 		{
-			JsonValue item = JsonValue::Object();
+			Json item = Json::object();
 			item["name"] = shot.Name;
 			item["position"] = MakeVector(shot.Position.x, shot.Position.y, shot.Position.z);
 			item["yaw"] = shot.YawDegrees;
 			item["pitch"] = shot.PitchDegrees;
-			shots.Push(std::move(item));
+			shots.push_back(std::move(item));
 		}
 		json["shots"] = std::move(shots);
-		JsonValue setups = JsonValue::Array();
+		Json setups = Json::array();
 		for (const Setup& setup : plan.Setups)
 		{
-			JsonValue item = JsonValue::Object();
+			Json item = Json::object();
 			item["name"] = setup.Name;
 			item["enabled"] = setup.Enabled;
 			WriteOptional(item, "meshShaderPath", setup.MeshShaderPath);
@@ -181,15 +182,15 @@ namespace ge
 			WriteOptional(item, "shadowGrass", setup.ShadowGrass);
 			WriteOptional(item, "shadowResolution", setup.ShadowResolution);
 			WriteOptional(item, "shadowCascades", setup.ShadowCascades);
-			setups.Push(std::move(item));
+			setups.push_back(std::move(item));
 		}
 		json["setups"] = std::move(setups);
 		return json;
 	}
 
-	bool Benchmark::LoadPlan(const JsonValue& json, Plan& plan, std::string& error)
+	bool Benchmark::LoadPlan(const Json& json, Plan& plan, std::string& error)
 	{
-		if (!json.IsObject())
+		if (!json.is_object())
 		{
 			error = "not a benchmark plan (expected an object)";
 			return false;
@@ -197,23 +198,23 @@ namespace ge
 		Plan loaded = MakeDefaultPlan();
 		ReadField(json, "warmupFrames", loaded.WarmupFrames);
 		ReadField(json, "measureFrames", loaded.MeasureFrames);
-		if (json.Get("shots").IsArray())
+		if (JsonGet(json, "shots").is_array())
 		{
 			loaded.Shots.clear();
-			for (const JsonValue& item : json.Get("shots").GetItems())
+			for (const Json& item : JsonItems(JsonGet(json, "shots")))
 			{
 				Shot shot;
 				ReadField(item, "name", shot.Name);
-				ReadVector(item.Get("position"), &shot.Position.x, 3);
+				ReadVector(JsonGet(item, "position"), &shot.Position.x, 3);
 				ReadField(item, "yaw", shot.YawDegrees);
 				ReadField(item, "pitch", shot.PitchDegrees);
 				loaded.Shots.push_back(shot);
 			}
 		}
-		if (json.Get("setups").IsArray())
+		if (JsonGet(json, "setups").is_array())
 		{
 			loaded.Setups.clear();
-			for (const JsonValue& item : json.Get("setups").GetItems())
+			for (const Json& item : JsonItems(JsonGet(json, "setups")))
 			{
 				Setup setup;
 				ReadField(item, "name", setup.Name);

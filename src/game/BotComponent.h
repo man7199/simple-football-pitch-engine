@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/JsonFwd.h"
 #include "ai/Agent.h"
 #include "scene/Component.h"
 
@@ -42,18 +43,26 @@ namespace ge
 
 		/** Repaints the MeshRenderer's shirt and shorts for the team and role. */
 		void OnValidate() override;
-		void Save(JsonValue& out, const SerializationContext& context) const override;
-		void Load(const JsonValue& in, const SerializationContext& context) override;
+		void Save(Json& out, const SerializationContext& context) const override;
+		void Load(const Json& in, const SerializationContext& context) override;
 
 		// ---- Movement, driven by the Game Manager in play mode (AFootballBot's API) ----
 
 		/** Puts the bot on that ground spot instantly, turned towards lookAt, and stops it. */
 		void PlaceAt(const DirectX::XMFLOAT2& ground, const DirectX::XMFLOAT2& lookAt);
-		/** Walks towards target at up to speed (cm/s), easing off on the last 80 cm and stopping within 25. */
-		void MoveToward(const DirectX::XMFLOAT2& target, float speed);
+		/**
+		 * Walks towards target at up to speed (cm/s), easing off on the last 80 cm and stopping within 25.
+		 * brakeInTime: never faster than what still stops within 25 cm of it (slowing at 80% of
+		 * kMaxAcceleration), so from a sprint it starts slowing further out and does not run past it.
+		 * slowFrom > 25 cm: also starts slowing at least that far out, evenly (as if braking from there).
+		 */
+		void MoveToward(const DirectX::XMFLOAT2& target, float speed, bool brakeInTime = false, float slowFrom = 0.f);
 		void StopMoving() { m_HasMoveTarget = false; }
 		/** What the bot turns to watch while standing (normally the ball). */
 		void SetFaceTarget(const DirectX::XMFLOAT2& target) { m_FaceTarget = target; m_HasFaceTarget = true; }
+		/** How fast the head turns towards its look target, in degrees/s (the AI Manager's level setting). */
+		void SetHeadTurnRate(float degreesPerSecond) { m_HeadTurnRate = degreesPerSecond > 1.f ? degreesPerSecond : 1.f; }
+		float GetHeadTurnRate() const { return m_HeadTurnRate; }
 		/** Where the head looks (it turns towards it, within kMaxHeadYaw of the body). */
 		void SetLookTarget(const DirectX::XMFLOAT2& target) { m_LookTarget = target; m_HasLookTarget = true; }
 
@@ -61,6 +70,16 @@ namespace ge
 		DirectX::XMFLOAT3 GetEyePosition() const;
 		float GetLookYaw() const;
 		DirectX::XMFLOAT2 GetVelocity() const { return m_Velocity; }
+		/**
+		 * How wide he is to other bots, seen from above: his body, and with his arms out to shield (F1),
+		 * his arms too (they ease out with the pose).
+		 */
+		float GetBlockRadius() const { return kCapsuleRadius + kShieldArmReach * m_ShieldAmount; }
+		/**
+		 * Pushed out of another bot (GameManagerComponent::SeparateBots): moved by offset, and his speed
+		 * into the one he ran into taken away, so he slides round him instead of pressing on.
+		 */
+		void Nudge(const DirectX::XMFLOAT2& offset);
 
 		// ---- The mind (play mode) ----
 		ai::Agent& GetAgent() { return m_Agent; }
@@ -69,13 +88,15 @@ namespace ge
 		/** Moves and turns like UE's character movement with AFootballBot's settings, then poses the figure. */
 		void Update(float deltaSeconds) override;
 
-		/** The pose the AI wants this frame: 0 none, 1 shielding, 2 arms folded, 3 crouch, 4 lunge (football::HeldPose). */
+		/** The pose the AI wants this frame: 0 none, 1 shielding, 2 arms folded, 3 crouch, 4 lunge, 5 hands up (football::HeldPose). */
 		void SetHeldPose(int pose) { m_HeldPose = pose; }
 		int GetHeldPose() const { return m_HeldPose; }
 
 		/** Where it is in a tackle (football::TacklePhase), for the referee. Kept until changed. */
 		void SetTacklePhase(int phase) { m_TacklePhase = phase; }
 		int GetTacklePhase() const { return m_TacklePhase; }
+		/** Radians through the run cycle (0 .. 2 pi): a foot lands at 0 and at pi. */
+		float GetRunPhase() const { return m_RunPhase; }
 		/** This frame, a tackle's lunge: moves at exactly this velocity (no acceleration), facing it. */
 		void Lunge(const DirectX::XMFLOAT2& velocity) { m_LungeVelocity = velocity; m_Lunging = true; }
 
@@ -98,20 +119,24 @@ namespace ge
 		static constexpr float kTurnRate = 540.f;				// degrees/s while walking (orient rotation to movement)
 		static constexpr float kFaceTurnSpeed = 6.f;			// RInterpTo speed while standing
 		static constexpr float kMaxHeadYaw = 110.f;				// degrees the head turns either side of the body
-		static constexpr float kHeadTurnRate = 420.f;			// degrees/s: a quick glance
+		static constexpr float kHeadTurnRate = 420.f;			// degrees/s: a quick glance (default; SetHeadTurnRate)
 		static constexpr float kEyeHeight = 166.f;				// cm
 		static constexpr float kCapsuleRadius = 34.f;			// cm: the body seen from above, as UE's default capsule; the player cannot walk into it
+		static constexpr float kShieldArmReach = 26.f;			// cm more, either side, with his arms out to shield
 
 	private:
 		bool m_HasMoveTarget = false;
 		bool m_HasFaceTarget = false;
 		DirectX::XMFLOAT2 m_MoveTarget = { 0.f, 0.f };
+		bool m_BrakeInTime = false;
+		float m_SlowFrom = 0.f;
 		DirectX::XMFLOAT2 m_FaceTarget = { 0.f, 0.f };
 		DirectX::XMFLOAT2 m_Velocity = { 0.f, 0.f };
 		float m_MaxSpeed = 0.f;
 		bool m_HasLookTarget = false;
 		DirectX::XMFLOAT2 m_LookTarget = { 0.f, 0.f };
 		float m_HeadYaw = 0.f;		// degrees, relative to the body
+		float m_HeadTurnRate = kHeadTurnRate;	// degrees/s (SetHeadTurnRate)
 
 		ai::Agent m_Agent;
 
@@ -128,5 +153,6 @@ namespace ge
 		float m_LungeAmount = 0.f;
 		float m_ShieldAmount = 0.f;	// 0..1, eased towards the pose the AI asks for
 		float m_FoldAmount = 0.f;
+		float m_HandsUpAmount = 0.f;
 	};
 }

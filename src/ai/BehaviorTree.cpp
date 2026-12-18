@@ -1,6 +1,7 @@
 #include "ai/BehaviorTree.h"
 
 #include "ai/Agent.h"
+#include "ai/NodeLibrary.h"
 
 namespace ge::ai
 {
@@ -156,13 +157,91 @@ namespace ge::ai
 	}
 
 	// ---------------------------------------------------------------------------------------------
+	// Node kinds
+	// ---------------------------------------------------------------------------------------------
+
+	bool IsComposite(NodeKind kind)
+	{
+		return kind == NodeKind::Selector || kind == NodeKind::Sequence || kind == NodeKind::Parallel;
+	}
+
+	bool IsDecorator(NodeKind kind)
+	{
+		return kind == NodeKind::If || kind == NodeKind::Inverter || kind == NodeKind::Succeeder || kind == NodeKind::Cooldown;
+	}
+
+	bool IsLeaf(NodeKind kind)
+	{
+		return kind == NodeKind::Condition || kind == NodeKind::Action;
+	}
+
+	bool UsesCondition(NodeKind kind)
+	{
+		return kind == NodeKind::Condition || kind == NodeKind::If;
+	}
+
+	bool UsesAction(NodeKind kind)
+	{
+		return kind == NodeKind::Action;
+	}
+
+	namespace
+	{
+		struct KindName
+		{
+			NodeKind Kind;
+			const char* Name;
+		};
+		const KindName kKindNames[] = {
+			{ NodeKind::Selector, "Selector" }, { NodeKind::Sequence, "Sequence" }, { NodeKind::Parallel, "Parallel" },
+			{ NodeKind::If, "If" }, { NodeKind::Inverter, "Inverter" }, { NodeKind::Succeeder, "Succeeder" },
+			{ NodeKind::Cooldown, "Cooldown" }, { NodeKind::Condition, "Condition" }, { NodeKind::Action, "Action" },
+		};
+	}
+
+	const char* ToString(NodeKind kind)
+	{
+		for (const KindName& entry : kKindNames)
+		{
+			if (entry.Kind == kind)
+			{
+				return entry.Name;
+			}
+		}
+		return "?";
+	}
+
+	bool ParseNodeKind(const std::string& text, NodeKind& out)
+	{
+		for (const KindName& entry : kKindNames)
+		{
+			if (text == entry.Name)
+			{
+				out = entry.Kind;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// ---------------------------------------------------------------------------------------------
 	// Building
 	// ---------------------------------------------------------------------------------------------
 
-	TreeBuilder::TreeBuilder(std::string treeName)
+	TreeBuilder::TreeBuilder(std::string treeName, const NodeLibrary* library)
 		: m_Tree(std::make_unique<BehaviorTree>())
+		, m_Library(library)
 	{
 		m_Tree->m_Name = std::move(treeName);
+	}
+
+	void TreeBuilder::Fail(std::string why)
+	{
+		if (!m_Broken)
+		{
+			m_Error = std::move(why);	// the first problem is the one to fix
+		}
+		m_Broken = true;
 	}
 
 	uint16_t TreeBuilder::Add(NodeKind kind, std::string name)
@@ -170,7 +249,7 @@ namespace ge::ai
 		std::vector<Node>& nodes = m_Tree->m_Nodes;
 		if (nodes.size() >= 0xFFFF || (!nodes.empty() && m_Open.empty()))
 		{
-			m_Broken = true;	// too many nodes, or a second root
+			Fail(nodes.size() >= 0xFFFF ? "too many nodes" : "\"" + name + "\" is a second root (one more End() than scopes)");
 			return 0;
 		}
 		const uint16_t index = (uint16_t)nodes.size();
@@ -183,11 +262,9 @@ namespace ge::ai
 		if (!m_Open.empty())
 		{
 			Node& parent = nodes[m_Open.back()];
-			const bool decorator = parent.Kind == NodeKind::If || parent.Kind == NodeKind::Inverter
-				|| parent.Kind == NodeKind::Succeeder || parent.Kind == NodeKind::Cooldown;
-			if (decorator && !parent.Children.empty())
+			if (IsDecorator(parent.Kind) && !parent.Children.empty())
 			{
-				m_Broken = true;	// a decorator has exactly one child
+				Fail("\"" + parent.Name + "\" (" + ToString(parent.Kind) + ") takes exactly one child");
 			}
 			parent.Children.push_back(index);
 		}
@@ -236,22 +313,66 @@ namespace ge::ai
 	{
 		if (m_Open.empty())
 		{
-			m_Broken = true;
+			Fail("End() without an open scope");
 			return *this;
 		}
 		Node& node = m_Tree->m_Nodes[m_Open.back()];
 		node.SubtreeEnd = (uint16_t)m_Tree->m_Nodes.size();
 		if (node.Children.empty())
 		{
-			m_Broken = true;	// a composite or decorator with nothing under it
+			Fail("\"" + node.Name + "\" (" + ToString(node.Kind) + ") has no child");
 		}
 		m_Open.pop_back();
 		return *this;
 	}
 
+	TreeBuilder& TreeBuilder::If(std::string name, const char* function)
+	{
+		const NodeFunction* found = m_Library != nullptr ? m_Library->FindCondition(function) : nullptr;
+		if (found == nullptr)
+		{
+			Fail("\"" + name + "\": no condition called " + function);
+		}
+		If(name, found != nullptr ? found->Condition : ConditionFunction());
+		m_Tree->m_Nodes.back().Function = function;
+		return *this;
+	}
+
+	TreeBuilder& TreeBuilder::Condition(std::string name, const char* function)
+	{
+		const NodeFunction* found = m_Library != nullptr ? m_Library->FindCondition(function) : nullptr;
+		if (found == nullptr)
+		{
+			Fail("\"" + name + "\": no condition called " + function);
+		}
+		Condition(name, found != nullptr ? found->Condition : ConditionFunction());
+		m_Tree->m_Nodes.back().Function = function;
+		return *this;
+	}
+
+	TreeBuilder& TreeBuilder::Action(std::string name, const char* function)
+	{
+		const NodeFunction* found = m_Library != nullptr ? m_Library->FindAction(function) : nullptr;
+		if (found == nullptr)
+		{
+			Fail("\"" + name + "\": no action called " + function);
+		}
+		Action(name, found != nullptr ? found->Action : ActionFunction());
+		m_Tree->m_Nodes.back().Function = function;
+		return *this;
+	}
+
 	std::unique_ptr<BehaviorTree> TreeBuilder::Build()
 	{
-		if (m_Broken || !m_Open.empty() || m_Tree->m_Nodes.empty())
+		if (!m_Broken && !m_Open.empty())
+		{
+			Fail("\"" + m_Tree->m_Nodes[m_Open.back()].Name + "\" is still open (missing End())");
+		}
+		if (!m_Broken && m_Tree->m_Nodes.empty())
+		{
+			Fail("the tree is empty");
+		}
+		if (m_Broken)
 		{
 			return nullptr;
 		}

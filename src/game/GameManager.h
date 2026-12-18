@@ -1,7 +1,9 @@
 #pragma once
 
+#include "core/JsonFwd.h"
 #include "ai/Perception.h"
 #include "game/FootballAi.h"
+#include "game/TeamRules.h"
 #include "scene/Component.h"
 #include "scene/GameObject.h"
 
@@ -10,10 +12,13 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace ge
 {
+	class AiManagerComponent;
 	class BallComponent;
 	class BotComponent;
 	class DeadZoneComponent;
@@ -31,7 +36,8 @@ namespace ge
 		PassCompleted,
 		CaughtByZone,		// ENDLESS: the player touched the dead zone
 		Tackled,			// an opponent's tackle won the ball
-		TackledFromBehind	// ... one he was not looking at
+		TackledFromBehind,	// ... one he was not looking at
+		Stolen				// an opponent crept up behind him and poked it away
 	};
 
 	/** Everything the HUD needs to draw (FFootballDrillHudState). Rebuilt by the manager every frame. */
@@ -87,10 +93,11 @@ namespace ge
 	 *
 	 * The bots think for themselves (game/FootballAi: behaviour trees, on the job system): opponents
 	 * cut out passes they have seen, close down, hold the passing lanes from what they believe, read the
-	 * passer's eyes and check their shoulders; team-mates move into space. Each level also makes the
-	 * opponents sharper (AiLevels: reaction time, field of view, shoulder checks, reading the eyes).
-	 * The manager is the referee: it lays the bots out, decides receptions and interceptions (an
-	 * opponent only cuts out a ball it is aware of), and counts lives.
+	 * passer's eyes, check their shoulders, tackle, and sneak up on a player who ignores them; team-mates
+	 * move into space. How they think (each level's profile, characters, tackles, sneaks) is set on the
+	 * AI Manager object (game/AiManager); without one, the defaults. The manager is the referee: it lays
+	 * the bots out, decides receptions, interceptions, tackles and steals (an opponent only cuts out a
+	 * ball it is aware of), and counts lives.
 	 *
 	 * Free play: no bots and no score, the ball is loose to kick, chase and dribble. R fetches it.
  * With FreePlayEndless (an engine addition) it is on ENDLESS's field: no edge and no painted lines,
@@ -128,8 +135,8 @@ namespace ge
 		void OnEndPlay() override;
 		void Update(float deltaSeconds) override;
 		void OnValidate() override;
-		void Save(JsonValue& out, const SerializationContext& context) const override;
-		void Load(const JsonValue& in, const SerializationContext& context) override;
+		void Save(Json& out, const SerializationContext& context) const override;
+		void Load(const Json& in, const SerializationContext& context) override;
 
 		/** What is missing before the game can start (empty when ready). The editor shows it next to Play. */
 		std::string GetSetupProblem() const;
@@ -196,6 +203,7 @@ namespace ge
 		int StartLevel = 1;					// engine addition, for testing the later levels (1 .. NumLevels)
 		bool HideSceneBots = true;			// hide the bots placed in the editor (the templates too) while playing
 		bool StartInMenu = true;			// open on the main menu; off: straight into the drill
+		bool StartOnCentreSpot = true;		// START GAME and ENDLESS put the player on the centre spot, facing along the pitch (+X)
 
 		// Clock: DecisionTimeStart until ClockShrinkStartPass passes, then down to Mid by ClockMidPass and Min by ClockMinPass.
 		float DecisionTimeStart = 3.f;
@@ -237,19 +245,24 @@ namespace ge
 		float CloseDownSpeedScale = 1.8f;
 		float ReturnPassSpeedByLevel[5] = { 1.f, 1.5f, 1.5f, 2.f, 2.3f };
 
-		// AI, per level (Beginner .. Championship): how sharp the opponents are
-		football::AiProfile AiLevels[5] = { football::GetDefaultProfile(0), football::GetDefaultProfile(1),
-			football::GetDefaultProfile(2), football::GetDefaultProfile(3), football::GetDefaultProfile(4) };
-		bool ThinkInParallel = true;		// the bots think on the job system's threads
-		// Each bot gets a random character for the run (football::FriendType 1-4, EnemyType 1-3); off: the
-		// plain behaviour for everyone. A team-mate with his arms crossed (F4) is marked by a side trap (E1)
-		// or a shadow (E3) whenever there is one, set close enough to steal a pass played to him.
-		bool BotTypes = true;
-		// Opponents' tackles: when, how fast, how often, how many fakes (football::TackleSettings).
-		football::TackleSettings Tackles;
 		unsigned RandomSeed = 0;			// 0: a new game every time (from the clock); else the same layouts and choices every Play
+
+		// ---- AI (the settings are on the AI Manager object) ----
+		/** The scene's AI Manager, or null (then the AI runs on the defaults). */
+		AiManagerComponent* FindAiManager() const;
+		/** The AI settings in force: the scene's AI Manager's, or the defaults. */
+		const AiManagerComponent& GetAi() const;
 		/** The profile in force now. */
-		const football::AiProfile& GetAiProfile() const { return AiLevels[GetLevel() < 5 ? GetLevel() : 4]; }
+		const football::AiProfile& GetAiProfile() const;
+		/** The world the AI read on its last think (the AI debugger and the tests look at it). */
+		const football::World& GetAiWorld() const { return m_AiWorld; }
+		/**
+		 * Loaded from a scene saved before the AI Manager existed: the AI settings that were in this Game
+		 * Manager (its whole JSON; AiManagerComponent::Load reads the same keys). ScanPassGame moves them
+		 * to a new AI Manager when the scene loads, then clears them.
+		 */
+		const Json* GetLegacyAiSettings() const { return m_LegacyAi.get(); }
+		void ClearLegacyAiSettings() { m_LegacyAi.reset(); }
 		/** The characters this run (football::FriendType / EnemyType values), for the inspector and tests. */
 		uint8_t GetFriendType(int index) const { return index >= 0 && index < (int)m_Friends.size() ? m_Friends[(size_t)index].Type : 0; }
 		uint8_t GetEnemyType(int index) const { return index >= 0 && index < (int)m_Enemies.size() ? m_Enemies[(size_t)index].Type : 0; }
@@ -267,6 +280,44 @@ namespace ge
 		};
 		const TackleStats& GetTackleStats() const { return m_TackleStats; }
 		void ResetTackleStats() { m_TackleStats = {}; }
+		// ---- Sneaks (an opponent creeping up behind the player to steal the ball) ----
+		/** The nearest active opponent behind the player starts sneaking now, if the player has the ball. */
+		void RequestSneak();
+		struct SneakStats
+		{
+			int Started = 0;		// went for it
+			int Caught = 0;			// seen on the way (then charged, or froze and backed off)
+			int Committed = 0;		// seen, then tackled (at once when close, or at the end of a charge)
+			int GaveUp = 0;			// charged but never got close enough
+			int Pokes = 0;			// got close and poked at the ball
+			int Won = 0;			// stole it (a life lost)
+			int Shielded = 0;		// poked while the player was looking: missed (SneakSettings::SeenStealsFail)
+			int Dodged = 0;			// reached him while he was invincible (a dash)
+			int Missed = 0;			// poked and did not reach
+		};
+		const SneakStats& GetSneakStats() const { return m_SneakStats; }
+		/** The enemy team rules' counts this run: covers, stand-downs, swaps. */
+		const football::TeamRulesStats& GetTeamRulesStats() const { return m_TeamRules.Stats; }
+		/** This run: runs told to markers (Listening), crossing runs started. */
+		int GetListenTells() const { return m_ListenTells; }
+		int GetCrossRuns() const { return m_CrossRuns; }
+		void ResetSneakStats() { m_SneakStats = {}; }
+		// ---- The ENDLESS chaser (AI Manager > Characters > Chaser) ----
+		/** In an ENDLESS run with no chaser out: the next one comes now. */
+		void RequestChaser() { m_ChaserNextSpawn = -1.0; }
+		struct ChaserStats
+		{
+			int Spawned = 0;
+			int Tackles = 0;		// crouched to tackle
+			int Won = 0;			// the tackle won the ball (a life lost)
+			int Dodged = 0;			// reached him while he was invincible (a dash)
+			int Missed = 0;			// lunged and did not reach
+			int GaveUp = 0;			// fell too far behind
+		};
+		const ChaserStats& GetChaserStats() const { return m_ChaserStats; }
+		void ResetChaserStats() { m_ChaserStats = {}; }
+		/** The chaser's bot while one is out (ENDLESS), else null. */
+		const BotComponent* GetChaser() const { return m_Chaser.Active ? GetBot(m_Chaser) : nullptr; }
 
 		/** Milliseconds the bots spent thinking last frame (all of them, added up). */
 		float GetThinkMilliseconds() const { return m_ThinkMilliseconds; }
@@ -292,6 +343,14 @@ namespace ge
 		// StandsAhead far, since the player can go either way). Off: free play on the pitch.
 		bool FreePlayEndless = true;
 
+		// ---- Player model (engine addition): a glTF file the bots wear instead of the code-built
+		// figure, bent by the same poses (game/PlayerModel, FigureSkin). Empty: the figure. ----
+		std::string PlayerModel;							// path from the project folder (assets/models/...)
+		std::string HairModel;								// optional: a hair file made for that model
+		float PlayerModelHeight = 0.f;						// cm, feet to the top of the head; 0: as modelled
+		float PlayerModelTurn = 0.f;						// degrees about up, for a model that does not face glTF's front
+		DirectX::XMFLOAT3 HairColor = { 0.05f, 0.035f, 0.025f };
+
 	private:
 		/** AFootballDrillManager::FBotSlot */
 		struct BotSlot
@@ -304,7 +363,26 @@ namespace ge
 			bool Active = true;
 			uint8_t Type = 0;				// football::FriendType or EnemyType, for the run
 			int TacklePhase = 0;			// last frame's (football::TacklePhase), to see it change
-			bool TackleResolved = false;	// this lunge has already won the ball or been dodged
+			bool TackleResolved = false;	// this lunge (or poke) has already won the ball or been dodged
+			int SneakPhase = 0;				// last frame's (football::SneakPhase), to see it change
+			int Footfall = 0;				// which half of the run cycle its feet were in: a change is a step
+			int CoverFriend = -1;			// opponents: orders from the enemy team rules (TeamRules)
+			bool StandDown = false;
+			// Opponents: the last run they heard (Listening)
+			int HeardFriend = -1;
+			double HeardTime = -1.0e9;
+			DirectX::XMFLOAT2 HeardPosition = { 0.f, 0.f };
+			DirectX::XMFLOAT2 HeardVelocity = { 0.f, 0.f };
+			// Team-mates: their runs as their markers will hear them (Listening) ...
+			bool ListenRunning = false;
+			DirectX::XMFLOAT2 ListenDirection = { 0.f, 0.f };
+			double ListenTellAt = -1.0;		// m_Time to tell the marker (< 0: nothing to tell)
+			double ListenToldAt = -1.0e9;	// m_Time he was last told
+			// ... and a crossing run with another team-mate (CrossSettings)
+			int CrossWith = -1;
+			DirectX::XMFLOAT2 CrossTarget = { 0.f, 0.f };
+			double CrossStart = 0.0;
+			double CrossReadyAt = 0.0;		// m_Time from when he may cross again
 		};
 
 		void SpawnBots(Scene& scene, GameObject::Id templateId, int count, const char* namePrefix, std::vector<BotSlot>& outSlots);
@@ -321,8 +399,17 @@ namespace ge
 		void UpdateBots(float deltaSeconds);
 		/** This frame's snapshot for the AI, and the senses' history. */
 		void BuildAiWorld();
+		/** The enemy team rules (TeamRules): orders for the opponents before they think, swapped marks. */
+		void UpdateEnemyTeamRules();
+		/** Listening: a team-mate's change of run, told to his marker a moment later (ListenSettings). */
+		void UpdateListening();
+		/** Crossing runs: two team-mates close together may swap places through each other (CrossSettings). */
+		void UpdateCrossRuns();
+		bool AreTeamRulesOn() const;
 		/** Every bot forgets what it knew and gets its tree again (a new layout: they have to look again). */
 		void ResetAgents();
+		/** Hands every bot the tree now in use when one changed (the behaviour tree editor's Apply). */
+		void RefreshAgentTrees();
 		/** Has that opponent seen this pass (the ball moving, just now)? Only then can it cut it out. */
 		bool IsAwareOfBall(const BotSlot& enemy) const;
 		void UpdateFreePlay(float deltaSeconds);
@@ -402,8 +489,46 @@ namespace ge
 		TackleStats m_TackleStats;
 		int m_ForceTackleEnemy = -1;
 		bool m_ForceFake = false;
-		/** Hit checks and sounds for the opponents' tackles (while the player has the ball). */
+		SneakStats m_SneakStats;
+		football::TeamRulesState m_TeamRules;
+		// Listening and crossing runs: their own random numbers (the layouts' sequence stays as it was).
+		std::mt19937 m_TeamPlayRandom;
+		double m_CrossNextCheck = 0.0;
+		int m_ListenTells = 0;
+		int m_CrossRuns = 0;
+		// The ENDLESS chaser: one bot, made at the start of play and shown while one is out. In the AI's
+		// snapshot it is the opponent after the last layout one (index m_Enemies.size()).
+		BotSlot m_Chaser;
+		double m_ChaserNextSpawn = 0.0;	// m_Time when the next one comes (< 0: now)
+		bool m_ChaserTackled = false;	// this one has started its tackle (it goes when that is over)
+		ChaserStats m_ChaserStats;
+		/** Spawns, retires and respawns the chaser (ENDLESS). */
+		void UpdateChaser();
+
+		// ---- Bots are solid to each other ----
+		/**
+		 * Pushes overlapping bots apart (circles: GetBlockRadius, so a shielding F1's arms count). A
+		 * team-mate shielding stands his ground against an opponent: the opponent takes all of the push.
+		 */
+		void SeparateBots();
+		/**
+		 * Where a bot should head for its move target this frame: straight there, or, if another bot is
+		 * in the way, round him (the tangent point on the side the path already leans to, kept while
+		 * the same bot is in the way so it does not dither). Not round one standing at the target.
+		 */
+		DirectX::XMFLOAT2 SteerAround(const BotComponent& bot, const DirectX::XMFLOAT2& target);
+		std::unordered_map<GameObject::Id, std::pair<GameObject::Id, int>> m_Detours;	// bot -> (bot in the way, side)
+		/** Puts the chaser away; the next comes after RespawnDelayMin..Max. */
+		void RetireChaser();
+		int m_ForceSneakEnemy = -1;
+		int m_SneakingEnemy = -1;			// last frame's sneak (one at a time), for the AI's snapshot
+		uint32_t m_TreeVersion = 0;			// ai::TreeLibrary version the bots' trees come from
+		/** Hit checks and sounds for the opponents' tackles and sneaks' pokes (while the player has the ball). */
 		void UpdateTackles();
+		/** A sneak or a tackle won the ball: a life, and the opponent has it (the chaser: he gets it back at his feet). */
+		void WinBallForEnemy(int enemy, DrillMessage reason, float shake);
+		/** Who is sneaking, the sneaks' counts, and the footsteps you hear. */
+		void UpdateSneaks();
 		int m_LivesLeft = 3;
 		int m_HolderFriend = -1;
 		int m_HolderEnemy = -1;
@@ -427,6 +552,7 @@ namespace ge
 		std::mt19937 m_Random;
 
 		// AI
+		std::shared_ptr<const Json> m_LegacyAi;	// see GetLegacyAiSettings
 		football::World m_AiWorld;
 		ai::StimulusHistory m_Senses;
 		float m_ThinkMilliseconds = 0.f;

@@ -301,6 +301,39 @@ namespace ge
 			};
 			sounds.push_back(std::move(desc));
 		}
+
+		// Footstep
+		{
+			SoundDesc desc;
+			desc.FileName = "footstep";
+			desc.Bus = SoundBus::Effects;
+			desc.Loop = false;
+			desc.MinInterval = 0.08f;
+			desc.MaxInstances = 3;
+			desc.Generate = []()
+			{
+				std::mt19937 random(1234u + 10u);	// fixed seed: the same sound every run
+				std::uniform_real_distribution<float> noise(-1.f, 1.f);
+				std::vector<float> out;
+				// A stud landing in turf: a soft, low heel thud and a short brush of grass (noise between
+				// about 600 Hz and 2.5 kHz), quieter than the scuff of a tackle's crouch.
+				const size_t count = (size_t)(0.16f * kRate);
+				out.resize(count);
+				LowPass high(2500.f);
+				LowPass low(600.f);
+				const std::vector<float> heel = Thump(0.16f, 80.f, 50.f, 0.012f, 0.035f, 0.f, 0.002f, 0.f, random);
+				for (size_t i = 0; i < count; ++i)
+				{
+					const float t = (float)i / kRate;
+					const float white = noise(random);
+					const float brush = (high(white) - low(white)) * std::exp(-t / 0.03f) * std::min(t / 0.004f, 1.f);
+					out[i] = 0.8f * heel[std::min(i, heel.size() - 1)] + 0.9f * brush;
+				}
+				Normalize(out, 0.6f);
+				return out;
+			};
+			sounds.push_back(std::move(desc));
+		}
 		return sounds;
 	}
 }

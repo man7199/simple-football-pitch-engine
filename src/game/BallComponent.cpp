@@ -258,7 +258,7 @@ namespace ge
 		m_HasLastPosition = true;
 	}
 
-	void BallComponent::Save(JsonValue& out, const SerializationContext& /*context*/) const
+	void BallComponent::Save(Json& out, const SerializationContext& /*context*/) const
 	{
 		out["radius"] = Radius;
 		out["mass"] = Mass;
@@ -271,7 +271,7 @@ namespace ge
 		out["maxHopSpeed"] = MaxHopSpeed;
 	}
 
-	void BallComponent::Load(const JsonValue& in, const SerializationContext& /*context*/)
+	void BallComponent::Load(const Json& in, const SerializationContext& /*context*/)
 	{
 		ReadField(in, "radius", Radius);
 		ReadField(in, "mass", Mass);

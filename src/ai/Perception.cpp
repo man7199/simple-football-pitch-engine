@@ -11,6 +11,59 @@ namespace ge::ai
 		{
 			return { a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t };
 		}
+
+		/** Least-squares velocity over the sightings within window of the newest. */
+		bool FitVelocity(const KnownStimulus& known, float window, DirectX::XMFLOAT3& velocity, int& samples)
+		{
+			samples = 0;
+			velocity = {};
+			if (known.TrailCount < 2)
+			{
+				return false;
+			}
+			const double newest = known.Trail[(size_t)known.TrailCount - 1].Time;
+			double meanT = 0.0;
+			double meanX = 0.0;
+			double meanY = 0.0;
+			int first = known.TrailCount - 1;
+			while (first > 0 && newest - known.Trail[(size_t)first - 1].Time <= (double)window + 1e-6)
+			{
+				--first;
+			}
+			samples = known.TrailCount - first;
+			if (samples < 2)
+			{
+				return false;
+			}
+			for (int i = first; i < known.TrailCount; ++i)
+			{
+				const Sighting& s = known.Trail[(size_t)i];
+				meanT += s.Time - newest;
+				meanX += s.Position.x;
+				meanY += s.Position.y;
+			}
+			meanT /= samples;
+			meanX /= samples;
+			meanY /= samples;
+			double tt = 0.0;
+			double tx = 0.0;
+			double ty = 0.0;
+			for (int i = first; i < known.TrailCount; ++i)
+			{
+				const Sighting& s = known.Trail[(size_t)i];
+				const double t = s.Time - newest - meanT;
+				tt += t * t;
+				tx += t * (s.Position.x - meanX);
+				ty += t * (s.Position.y - meanY);
+			}
+			if (tt <= 1e-9)
+			{
+				samples = 0;
+				return false;
+			}
+			velocity = { (float)(tx / tt), (float)(ty / tt), 0.f };
+			return true;
+		}
 	}
 
 	// ---------------------------------------------------------------------------------------------
@@ -170,6 +223,31 @@ namespace ge::ai
 				known = &m_Known.back();
 				known->Id = present.Id;
 			}
+			else if (now - known->LastSeenTime >= (double)kLostAfter)
+			{
+				// Lost and found again: how good was the guess? Both compared in the same (delayed) picture.
+				DirectX::XMFLOAT3 velocity;
+				int samples = 0;
+				const float ahead = std::min((float)(now - known->LastSeenTime), Settings.PredictFor);
+				DirectX::XMFLOAT3 guess = known->Position;
+				if (Settings.PredictFor > 0.f && FitVelocity(*known, Settings.TrailWindow, velocity, samples))
+				{
+					guess.x += velocity.x * ahead;
+					guess.y += velocity.y * ahead;
+				}
+				known->GuessWasOff = std::hypot(past.Position.x - guess.x, past.Position.y - guess.y);
+				known->LastSeenWasOff = std::hypot(past.Position.x - known->Position.x, past.Position.y - known->Position.y);
+			}
+			// Remember a sighting every TrailInterval while in view.
+			if (known->TrailCount == 0 || now - known->Trail[(size_t)known->TrailCount - 1].Time >= (double)Settings.TrailInterval - 1e-6)
+			{
+				if (known->TrailCount == KnownStimulus::kTrailLength)
+				{
+					std::move(known->Trail.begin() + 1, known->Trail.end(), known->Trail.begin());
+					--known->TrailCount;
+				}
+				known->Trail[(size_t)known->TrailCount++] = { now, past.Position };
+			}
 			known->Kind = past.Kind;
 			known->Position = past.Position;
 			known->Velocity = past.Velocity;
@@ -212,5 +290,51 @@ namespace ge::ai
 		// The belief is a reaction time old even when "fresh", plus however long since it was seen.
 		const float t = std::min((float)(now - known->LastSeenTime) + Settings.ReactionTime, maxExtrapolation);
 		return { known->Position.x + known->Velocity.x * t, known->Position.y + known->Velocity.y * t, known->Position.z };
+	}
+
+	bool Perception::EstimateVelocity(uint32_t id, DirectX::XMFLOAT3& velocity, int* samples) const
+	{
+		int count = 0;
+		velocity = {};
+		const KnownStimulus* known = Find(id);
+		const bool ok = known != nullptr && FitVelocity(*known, Settings.TrailWindow, velocity, count);
+		if (samples != nullptr)
+		{
+			*samples = count;
+		}
+		return ok;
+	}
+
+	DirectX::XMFLOAT3 Perception::Guess(uint32_t id, double now) const
+	{
+		const KnownStimulus* known = Find(id);
+		if (known == nullptr)
+		{
+			return {};
+		}
+		DirectX::XMFLOAT3 velocity;
+		int samples = 0;
+		if (Settings.PredictFor <= 0.f || !FitVelocity(*known, Settings.TrailWindow, velocity, samples))
+		{
+			return known->Position;
+		}
+		const float t = std::min((float)(now - known->LastSeenTime) + Settings.ReactionTime, Settings.PredictFor);
+		return { known->Position.x + velocity.x * t, known->Position.y + velocity.y * t, known->Position.z };
+	}
+
+	float Perception::GetUncertainty(uint32_t id, double now) const
+	{
+		const KnownStimulus* known = Find(id);
+		if (known == nullptr)
+		{
+			return 1.0e9f;
+		}
+		DirectX::XMFLOAT3 velocity;
+		int samples = 0;
+		if (!FitVelocity(*known, Settings.TrailWindow, velocity, samples))
+		{
+			return 0.f;
+		}
+		return std::hypot(velocity.x, velocity.y) * (float)(now - known->LastSeenTime);
 	}
 }

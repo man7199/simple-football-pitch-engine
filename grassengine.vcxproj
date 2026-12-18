@@ -39,6 +39,10 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Label="Vcpkg">
+    <!-- vcpkg.json (nlohmann-json): Visual Studio installs it into vcpkg_installed\ before building. -->
+    <VcpkgEnableManifest>true</VcpkgEnableManifest>
+  </PropertyGroup>
   <PropertyGroup>
     <OutDir>$(SolutionDir)bin\$(Configuration)\</OutDir>
     <IntDir>$(SolutionDir)build\$(ProjectName)\$(Configuration)\</IntDir>
@@ -89,6 +93,8 @@
     <ClCompile Include="src\render\Mesh.cpp" />
     <ClCompile Include="src\render\MeshLibrary.cpp" />
     <ClCompile Include="src\render\MeshRenderer.cpp" />
+    <ClCompile Include="src\render\ModelImport.cpp" />
+    <ClCompile Include="src\render\SkinnedMesh.cpp" />
     <ClCompile Include="src\render\ObjectPass.cpp" />
     <ClCompile Include="src\grass\GrassRenderer.cpp" />
     <ClCompile Include="src\grass\GrassSettings.cpp" />
@@ -102,13 +108,17 @@
     <ClCompile Include="src\ai\Agent.cpp" />
     <ClCompile Include="src\ai\BehaviorTree.cpp" />
     <ClCompile Include="src\ai\Blackboard.cpp" />
+    <ClCompile Include="src\ai\NodeLibrary.cpp" />
     <ClCompile Include="src\ai\Perception.cpp" />
     <ClCompile Include="src\ai\SpatialGrid.cpp" />
+    <ClCompile Include="src\ai\TreeAsset.cpp" />
+    <ClCompile Include="src\ai\TreeLibrary.cpp" />
     <ClCompile Include="src\editor\ComponentInspector.cpp" />
     <ClCompile Include="src\editor\Benchmark.cpp" />
     <ClCompile Include="src\editor\Editor.cpp" />
     <ClCompile Include="src\editor\GameExporter.cpp" />
     <ClCompile Include="src\editor\PerfOverlay.cpp" />
+    <ClCompile Include="src\editor\TreeEditor.cpp" />
     <ClCompile Include="src\editor\ImGuiLayer.cpp" />
     <ClCompile Include="src\App.cpp" />
   </ItemGroup>
@@ -116,6 +126,7 @@
     <ClInclude Include="src\core\Input.h" />
     <ClInclude Include="src\core\JobSystem.h" />
     <ClInclude Include="src\core\Json.h" />
+    <ClInclude Include="src\core\JsonFwd.h" />
     <ClInclude Include="src\core\Log.h" />
     <ClInclude Include="src\core\Timer.h" />
     <ClInclude Include="src\core\Window.h" />
@@ -137,6 +148,9 @@
     <ClInclude Include="src\render\Mesh.h" />
     <ClInclude Include="src\render\MeshLibrary.h" />
     <ClInclude Include="src\render\MeshRenderer.h" />
+    <ClInclude Include="src\render\ModelImport.h" />
+    <ClInclude Include="src\render\SkinnedMesh.h" />
+    <ClInclude Include="src\render\SkinnedMeshData.h" />
     <ClInclude Include="src\render\ObjectPass.h" />
     <ClInclude Include="src\render\RenderOptions.h" />
     <ClInclude Include="src\grass\GrassRenderer.h" />
@@ -153,13 +167,17 @@
     <ClInclude Include="src\ai\Agent.h" />
     <ClInclude Include="src\ai\BehaviorTree.h" />
     <ClInclude Include="src\ai\Blackboard.h" />
+    <ClInclude Include="src\ai\NodeLibrary.h" />
     <ClInclude Include="src\ai\Perception.h" />
     <ClInclude Include="src\ai\SpatialGrid.h" />
+    <ClInclude Include="src\ai\TreeAsset.h" />
+    <ClInclude Include="src\ai\TreeLibrary.h" />
     <ClInclude Include="src\editor\ComponentInspector.h" />
     <ClInclude Include="src\editor\Benchmark.h" />
     <ClInclude Include="src\editor\Editor.h" />
     <ClInclude Include="src\editor\GameExporter.h" />
     <ClInclude Include="src\editor\PerfOverlay.h" />
+    <ClInclude Include="src\editor\TreeEditor.h" />
     <ClInclude Include="src\editor\ImGuiLayer.h" />
     <ClInclude Include="src\App.h" />
     <ClInclude Include="src\GameModule.h" />
@@ -193,6 +211,12 @@
     <ClCompile Include="external\imgui\backends\imgui_impl_win32.cpp">
       <SDLCheck>false</SDLCheck>
       <WarningLevel>Level3</WarningLevel>
+    </ClCompile>
+    <!-- cgltf (third-party, from vcpkg): its implementation, with its own warning level; it uses fopen. -->
+    <ClCompile Include="src\render\CgltfImpl.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>Level3</WarningLevel>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>

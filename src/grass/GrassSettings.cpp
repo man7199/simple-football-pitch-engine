@@ -124,7 +124,7 @@ namespace ge
 		out.WornColor = { WornColor[0], WornColor[1], WornColor[2] };
 		out.DeadColor = { DeadColor[0], DeadColor[1], DeadColor[2] };
 	}
-	void GrassSettings::Save(JsonValue& out) const
+	void GrassSettings::Save(Json& out) const
 	{
 		out["fieldSizeX"] = FieldSizeX;
 		out["fieldSizeY"] = FieldSizeY;
@@ -186,7 +186,7 @@ namespace ge
 		out["deadZoneFade"] = DeadZoneFade;
 	}
 
-	void GrassSettings::Load(const JsonValue& in)
+	void GrassSettings::Load(const Json& in)
 	{
 		ReadField(in, "fieldSizeX", FieldSizeX);
 		ReadField(in, "fieldSizeY", FieldSizeY);
@@ -230,9 +230,9 @@ namespace ge
 		ReadField(in, "farSunLighting", FarSunLighting);
 		ReadField(in, "sheenStrength", SheenStrength);
 		ReadField(in, "hotspotStrength", HotspotStrength);
-		ReadVector(in.Get("rootColor"), RootColor, 3);
-		ReadVector(in.Get("tipColor"), TipColor, 3);
-		ReadVector(in.Get("groundColor"), GroundColor, 3);
+		ReadVector(JsonGet(in, "rootColor"), RootColor, 3);
+		ReadVector(JsonGet(in, "tipColor"), TipColor, 3);
+		ReadVector(JsonGet(in, "groundColor"), GroundColor, 3);
 		ReadField(in, "endless", Endless);
 		ReadField(in, "endlessRadius", EndlessRadius);
 		ReadField(in, "memoryEnabled", MemoryEnabled);
@@ -243,8 +243,8 @@ namespace ge
 		ReadField(in, "footprintWear", FootprintWear);
 		ReadField(in, "wornHeightScale", WornHeightScale);
 		ReadField(in, "pressTilt", PressTilt);
-		ReadVector(in.Get("wornColor"), WornColor, 3);
-		ReadVector(in.Get("deadColor"), DeadColor, 3);
+		ReadVector(JsonGet(in, "wornColor"), WornColor, 3);
+		ReadVector(JsonGet(in, "deadColor"), DeadColor, 3);
 		ReadField(in, "deadZoneFade", DeadZoneFade);
 	}
 }

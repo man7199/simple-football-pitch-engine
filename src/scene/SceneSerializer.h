@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/Json.h"
+#include "core/JsonFwd.h"
 #include "scene/Component.h"
 
 #include <string>
@@ -28,12 +28,12 @@ namespace ge
 	{
 		constexpr int kVersion = 1;
 
-		JsonValue Save(const Scene& scene, const SerializationContext& context);
+		Json Save(const Scene& scene, const SerializationContext& context);
 
 		/**
 		 * Replaces the scene's contents with the file's. Unknown component types are skipped with a log
 		 * line. Returns false (scene unchanged) if the JSON is not a scene.
 		 */
-		bool Load(const JsonValue& json, Scene& scene, const SerializationContext& context, std::string& error);
+		bool Load(const Json& json, Scene& scene, const SerializationContext& context, std::string& error);
 	}
 }

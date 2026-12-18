@@ -102,6 +102,15 @@
     <ClCompile Include="src\render\MeshRenderer.cpp">
       <Filter>src\render</Filter>
     </ClCompile>
+    <ClCompile Include="src\render\ModelImport.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
+    <ClCompile Include="src\render\SkinnedMesh.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
+    <ClCompile Include="src\render\CgltfImpl.cpp">
+      <Filter>src\render</Filter>
+    </ClCompile>
     <ClCompile Include="src\render\ObjectPass.cpp">
       <Filter>src\render</Filter>
     </ClCompile>
@@ -147,6 +156,15 @@
     <ClCompile Include="src\ai\SpatialGrid.cpp">
       <Filter>src\ai</Filter>
     </ClCompile>
+    <ClCompile Include="src\ai\NodeLibrary.cpp">
+      <Filter>src\ai</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ai\TreeAsset.cpp">
+      <Filter>src\ai</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ai\TreeLibrary.cpp">
+      <Filter>src\ai</Filter>
+    </ClCompile>
     <ClCompile Include="src\editor\ComponentInspector.cpp">
       <Filter>src\editor</Filter>
     </ClCompile>
@@ -160,6 +178,9 @@
       <Filter>src\editor</Filter>
     </ClCompile>
     <ClCompile Include="src\editor\PerfOverlay.cpp">
+      <Filter>src\editor</Filter>
+    </ClCompile>
+    <ClCompile Include="src\editor\TreeEditor.cpp">
       <Filter>src\editor</Filter>
     </ClCompile>
     <ClCompile Include="src\editor\ImGuiLayer.cpp">
@@ -198,6 +219,9 @@
       <Filter>src\core</Filter>
     </ClInclude>
     <ClInclude Include="src\core\Json.h">
+      <Filter>src\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\JsonFwd.h">
       <Filter>src\core</Filter>
     </ClInclude>
     <ClInclude Include="src\core\Log.h">
@@ -263,6 +287,15 @@
     <ClInclude Include="src\render\MeshRenderer.h">
       <Filter>src\render</Filter>
     </ClInclude>
+    <ClInclude Include="src\render\ModelImport.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\SkinnedMesh.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\SkinnedMeshData.h">
+      <Filter>src\render</Filter>
+    </ClInclude>
     <ClInclude Include="src\render\ObjectPass.h">
       <Filter>src\render</Filter>
     </ClInclude>
@@ -317,6 +350,15 @@
     <ClInclude Include="src\ai\SpatialGrid.h">
       <Filter>src\ai</Filter>
     </ClInclude>
+    <ClInclude Include="src\ai\NodeLibrary.h">
+      <Filter>src\ai</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ai\TreeAsset.h">
+      <Filter>src\ai</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ai\TreeLibrary.h">
+      <Filter>src\ai</Filter>
+    </ClInclude>
     <ClInclude Include="src\editor\ComponentInspector.h">
       <Filter>src\editor</Filter>
     </ClInclude>
@@ -330,6 +372,9 @@
       <Filter>src\editor</Filter>
     </ClInclude>
     <ClInclude Include="src\editor\PerfOverlay.h">
+      <Filter>src\editor</Filter>
+    </ClInclude>
+    <ClInclude Include="src\editor\TreeEditor.h">
       <Filter>src\editor</Filter>
     </ClInclude>
     <ClInclude Include="src\editor\ImGuiLayer.h">
