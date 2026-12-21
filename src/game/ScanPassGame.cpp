@@ -382,6 +382,15 @@ namespace ge
 		return true;
 	}
 
+	void ScanPassGame::SetPlayerViewInUse(Scene& scene, bool firstPerson)
+	{
+		const GameManagerComponent* manager = scene.FindComponent<GameManagerComponent>();
+		if (PlayerComponent* player = manager != nullptr ? manager->GetPlayer() : nullptr)
+		{
+			player->FirstPerson = firstPerson;
+		}
+	}
+
 	bool ScanPassGame::DrawPlayUi(Scene& scene, const Camera& camera, bool inputAllowed, bool paused)
 	{
 		GameManagerComponent* manager = scene.FindComponent<GameManagerComponent>();

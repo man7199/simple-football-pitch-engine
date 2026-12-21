@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/JsonFwd.h"
+#include "game/EndlessDirector.h"
 #include "game/FootballAi.h"
 #include "scene/Component.h"
 
@@ -18,6 +19,7 @@ namespace ge
 	 *   Tackles         the opponents' telegraphed tackles (football::TackleSettings)
 	 *   Sneak and steal opponents creeping up behind a player who has not looked at them (SneakSettings)
 	 *   Team-mates      cutting into space when the man marking them looks away (CutSettings)
+	 *   Endless AI director  every few ENDLESS levels, the opponents made harder where the player is weakest
 	 *   Marking         opponents braking in time to stop on their spot (MarkingSettings)
 	 *   Listening       a marker hears his man's change of run a moment later (ListenSettings)
 	 *   Crossing runs   two team-mates close together swap places through each other (CrossSettings)
@@ -59,6 +61,9 @@ namespace ge
 		// Per character (index = football::FriendType / EnemyType; plain is 0): spawn, speed, reaction.
 		football::CharacterSettings Friends[football::kFriendTypeCount];
 		football::CharacterSettings Enemies[football::kRolledEnemyTypeCount];
+		// E2 (lane, slow): how far in front of his man he blocks the lane, cm along it towards the passer.
+		// 0: the layout's (2 m, or 7.5 m if he is the one loose marker of the layout).
+		float LaneBlockerDistance = 200.f;
 		football::ArmsCrossedSettings ArmsCrossed;
 		football::ChaserSettings Chaser;
 		/** A character's settings (the chaser's reaction comes from ChaserSettings). */
@@ -72,6 +77,7 @@ namespace ge
 		football::MarkingSettings Marking;
 		football::ListenSettings Listen;
 		football::CrossSettings Cross;
+		football::EndlessDirectorSettings Director;
 		football::TeamRulesSettings TeamRules;
 		bool ThinkInParallel = true;		// the bots think on the job system's threads
 	};

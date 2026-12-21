@@ -56,15 +56,23 @@ namespace ge::figure
 			return part != nullptr ? part->Color : fallback;
 		}
 
-		/** Puts the skin on (hiding the parts it stands in for) or takes it off, bent to those frames. */
-		void WearSkin(MeshRenderer& renderer, const PartFrame frames[kPartCount])
+		bool IsHeadPart(int index)
+		{
+			return index == kNeckPart || index == kHeadPart || index == kVisorPart;
+		}
+
+		/**
+		 * Puts the skin on (hiding the parts it stands in for) or takes it off, bent to those frames.
+		 * hideHead: the head parts hidden too, and the skin's head shrunk away.
+		 */
+		void WearSkin(MeshRenderer& renderer, const PartFrame frames[kPartCount], bool hideHead = false)
 		{
 			const bool wearing = g_Skin != nullptr && g_Skin->Gpu != nullptr;
 			for (int i = 0; i < kPartCount; ++i)
 			{
 				if (MeshPart* part = renderer.FindPart(GetPartName(i)))
 				{
-					part->Hidden = wearing;
+					part->Hidden = wearing || (hideHead && IsHeadPart(i));
 				}
 			}
 			if (!wearing)
@@ -75,6 +83,12 @@ namespace ge::figure
 			renderer.Skin.Geometry = g_Skin->Gpu;
 			renderer.Skin.Gloss = 0.2f;
 			ComputeSkinMatrices(*g_Skin, frames, renderer.Skin.Bones);
+			if (hideHead)
+			{
+				// The head (with the hair, which follows it) and the visor: a point inside the head.
+				CollapseSkinBone(*g_Skin, frames[kHeadPart], kHeadPart, renderer.Skin.Bones[kHeadPart]);
+				CollapseSkinBone(*g_Skin, frames[kVisorPart], kVisorPart, renderer.Skin.Bones[kVisorPart]);
+			}
 			// The kit as the bot painted it on the parts.
 			renderer.Skin.Colors[kRegionSkin] = ColorOf(renderer, "Head", kSkin);
 			renderer.Skin.Colors[kRegionShirt] = ColorOf(renderer, prefab::kShirtPart, kKitGrey);
@@ -138,17 +152,23 @@ namespace ge::figure
 
 	void Apply(MeshRenderer& renderer, const Pose& pose)
 	{
+		Apply(renderer, pose, ViewOptions());
+	}
+
+	void Apply(MeshRenderer& renderer, const Pose& pose, const ViewOptions& options)
+	{
 		PartFrame frames[kPartCount];
 		ComputeFrames(pose, GetProportions(), frames);
 		for (int i = 0; i < kPartCount; ++i)
 		{
+			frames[i].Offset.x -= options.Back;	// the figure faces +X
 			if (MeshPart* part = renderer.FindPart(GetPartName(i)))
 			{
 				part->Offset = frames[i].Offset;
 				part->Rotation = frames[i].Rotation;
 			}
 		}
-		WearSkin(renderer, frames);
+		WearSkin(renderer, frames, options.HideHead);
 	}
 
 	void SetSkin(const FigureSkin* skin)

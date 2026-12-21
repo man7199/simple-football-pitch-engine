@@ -2,6 +2,7 @@
 
 #include "core/JsonFwd.h"
 #include "ai/Perception.h"
+#include "game/EndlessDirector.h"
 #include "game/FootballAi.h"
 #include "game/TeamRules.h"
 #include "scene/Component.h"
@@ -201,6 +202,7 @@ namespace ge
 		int NumLevels = 5;
 		int NumLives = 3;
 		int StartLevel = 1;					// engine addition, for testing the later levels (1 .. NumLevels)
+		int EndlessStartLevel = 5;
 		bool HideSceneBots = true;			// hide the bots placed in the editor (the templates too) while playing
 		bool StartInMenu = true;			// open on the main menu; off: straight into the drill
 		bool StartOnCentreSpot = true;		// START GAME and ENDLESS put the player on the centre spot, facing along the pitch (+X)
@@ -256,6 +258,8 @@ namespace ge
 		const football::AiProfile& GetAiProfile() const;
 		/** The world the AI read on its last think (the AI debugger and the tests look at it). */
 		const football::World& GetAiWorld() const { return m_AiWorld; }
+		/** ENDLESS AI director (AI Manager > Endless AI director): the record, its decisions, the knobs it turned. */
+		football::EndlessDirector& GetDirector() { return m_Director; }
 		/**
 		 * Loaded from a scene saved before the AI Manager existed: the AI settings that were in this Game
 		 * Manager (its whole JSON; AiManagerComponent::Load reads the same keys). ScanPassGame moves them
@@ -327,6 +331,10 @@ namespace ge
 		float ScanSpeed = 14.f;				// interpolation speed
 		float EyeHeight = 165.f;			// cm
 		float HoldDistance = 60.f;			// cm from the player's centre to the ball's: capsule radius + ball radius + 15
+		// The player's body, only to be seen (a figure as the team-mates', from their template, in his own kit)
+		bool PlayerBody = true;
+		DirectX::XMFLOAT3 PlayerKitColor = { 0.012f, 0.012f, 0.015f };	// black
+		float PlayerBodyBack = 15.f;		// cm behind the eyes in first person, so the feet show looking down
 
 		// ENDLESS (the dead zone's own speed and start distance are on the Dead Zone object)
 		float EndlessSpreadHalfAngle = 70.f;	// team-mates within this many degrees of the run direction
@@ -366,7 +374,11 @@ namespace ge
 			bool TackleResolved = false;	// this lunge (or poke) has already won the ball or been dodged
 			int SneakPhase = 0;				// last frame's (football::SneakPhase), to see it change
 			int Footfall = 0;				// which half of the run cycle its feet were in: a change is a step
+			bool MarksPassBack = false;		// opponents: marks the team-mate with the ball (stands aside)
 			int CoverFriend = -1;			// opponents: orders from the enemy team rules (TeamRules)
+			DirectX::XMFLOAT2 CoverSpot = { 0.f, 0.f };
+			bool Hold = false;				// opponents: switched on a crossing run, holding at HoldSpot
+			DirectX::XMFLOAT2 HoldSpot = { 0.f, 0.f };
 			bool StandDown = false;
 			// Opponents: the last run they heard (Listening)
 			int HeardFriend = -1;
@@ -380,7 +392,7 @@ namespace ge
 			double ListenToldAt = -1.0e9;	// m_Time he was last told
 			// ... and a crossing run with another team-mate (CrossSettings)
 			int CrossWith = -1;
-			DirectX::XMFLOAT2 CrossTarget = { 0.f, 0.f };
+			DirectX::XMFLOAT2 CrossDirection = { 0.f, 0.f };
 			double CrossStart = 0.0;
 			double CrossReadyAt = 0.0;		// m_Time from when he may cross again
 		};
@@ -405,6 +417,12 @@ namespace ge
 		void UpdateListening();
 		/** Crossing runs: two team-mates close together may swap places through each other (CrossSettings). */
 		void UpdateCrossRuns();
+		// ENDLESS AI director: one level's record. Opened when the ball comes to the player, his view
+		// followed every frame he holds it, the kick noted, closed with the level's outcome.
+		void OpenRound();
+		void TrackRound(float deltaSeconds);
+		void RecordKick(float powerScale);
+		void CloseRound(DrillMessage outcome);
 		bool AreTeamRulesOn() const;
 		/** Every bot forgets what it knew and gets its tree again (a new layout: they have to look again). */
 		void ResetAgents();
@@ -496,6 +514,13 @@ namespace ge
 		double m_CrossNextCheck = 0.0;
 		int m_ListenTells = 0;
 		int m_CrossRuns = 0;
+		// ENDLESS AI director
+		football::EndlessDirector m_Director;
+		football::RoundRecord m_Round;
+		bool m_RoundOpen = false;
+		float m_RoundStart = 0.f;
+		uint64_t m_RoundViewBins = 0;					// 10-degree sectors of the circle his view has been in
+		std::vector<DirectX::XMFLOAT2> m_RoundViews;	// (seconds, view radians) a frame, while he holds the ball
 		// The ENDLESS chaser: one bot, made at the start of play and shown while one is out. In the AI's
 		// snapshot it is the opponent after the last layout one (index m_Enemies.size()).
 		BotSlot m_Chaser;

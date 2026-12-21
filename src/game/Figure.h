@@ -96,6 +96,14 @@ namespace ge
 		 */
 		void Apply(MeshRenderer& renderer, const Pose& pose);
 
+		/** How a figure is shown from inside it (the player's own body, in first person). */
+		struct ViewOptions
+		{
+			bool HideHead = false;		// no head, neck or visor (the camera is in it)
+			float Back = 0.f;			// cm the whole body is moved back (so the feet show below the eyes)
+		};
+		void Apply(MeshRenderer& renderer, const Pose& pose, const ViewOptions& options);
+
 		/**
 		 * The player model every figure wears, or null for the code-built parts. The skin must outlive
 		 * its use (the game keeps it until shut-down). Its measurements become the figure's.

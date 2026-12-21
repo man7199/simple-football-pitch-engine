@@ -3,6 +3,8 @@
 #include "core/Json.h"
 #include "core/Log.h"
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -304,6 +306,38 @@ namespace ge
 		{
 			result.Warnings.push_back("no assets folder: the game uses its built-in sounds");
 		}
+
+		// ---- The DLLs next to the exe (vcpkg's, e.g. llama.cpp's; not the shader compiler: the game's
+		// shaders are compiled already) ----
+		for (fs::directory_iterator it(job.ExePath.parent_path(), code), end; !code && it != end; it.increment(code))
+		{
+			const fs::path& file = it->path();
+			std::string name = PathToUtf8(file.filename());
+			std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+			if (!it->is_regular_file() || file.extension() != ".dll" || name == "dxcompiler.dll" || name == "dxil.dll")
+			{
+				continue;
+			}
+			std::error_code copyCode;
+			fs::copy_file(file, out / file.filename(), fs::copy_options::overwrite_existing, copyCode);
+			if (copyCode)
+			{
+				result.Warnings.push_back("could not copy " + PathToUtf8(file.filename()) + ": " + copyCode.message());
+			}
+		}
+		code.clear();
+
+		// ---- models/ beside assets/ (e.g. the ENDLESS AI director's language model), if there is one ----
+		const fs::path models = job.AssetsFolder.parent_path() / "models";
+		if (fs::is_directory(models, code))
+		{
+			fs::copy(models, out / "models", fs::copy_options::recursive | fs::copy_options::overwrite_existing, code);
+			if (code)
+			{
+				result.Warnings.push_back("could not copy models/: " + code.message());
+			}
+		}
+		code.clear();
 
 		// ---- README, then the finished manifest ----
 		if (!WriteTextFile(out / "README.txt", MakeReadme(job, exeName), error))

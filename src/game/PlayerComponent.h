@@ -29,6 +29,10 @@ namespace ge
 	 * Walking into a loose ball knocks it on (dribbling in free play). The player cannot walk through the
 	 * bots: he is pushed out of them and loses the speed into them (ResolveBotCollisions). The object's
 	 * transform is the player's feet; the camera is put at GetEyePosition() by the editor.
+	 *
+	 * His body, only to be seen: when the object has a figure (the Game Manager gives him one, Player
+	 * body), it runs with his steps and kicks. In first person it has no head and stands BodyBack
+	 * behind the eyes, so looking down shows the legs and feet; with the free camera all of him.
 	 */
 	class PlayerComponent final : public Component
 	{
@@ -74,6 +78,11 @@ namespace ge
 		 * where it stops. False when there is no ball in range (the HUD draws no marker then).
 		 */
 		bool PredictKick(float powerScale, std::vector<DirectX::XMFLOAT3>& outPath, DirectX::XMFLOAT3& outTarget) const;
+
+		// ---- Body (only seen) ----
+		/** Set every frame by the game: the camera is his eyes (true) or the free camera (false). */
+		bool FirstPerson = true;
+		float BodyBack = 15.f;					// cm the body stands behind the eyes in first person
 
 		/** Called after every kick with its power (1 = base). The Game Manager counts passes with it. */
 		std::function<void(float)> OnKicked;
@@ -136,6 +145,8 @@ namespace ge
 		void PushBall();
 		/** Out of any bot he walked into, without the speed into it. */
 		void ResolveBotCollisions(DirectX::XMFLOAT3& feet);
+		/** Poses his figure, if he has one: steps from his speed, the kick. */
+		void Animate(float deltaSeconds);
 		BallComponent* GetBall() const;
 
 		DirectX::XMFLOAT3 m_Velocity = { 0.f, 0.f, 0.f };
@@ -148,6 +159,10 @@ namespace ge
 
 		float m_Charge = 0.f;
 		bool m_Charging = false;
+		// The body's animation
+		float m_RunPhase = 0.f;
+		float m_RunAmount = 0.f;
+		float m_KickAnimTime = -1.f;			// s into the kick (-1: none)
 		bool m_KeyWasDown = false;
 		bool m_IgnoreUntilReleased = false;
 	};

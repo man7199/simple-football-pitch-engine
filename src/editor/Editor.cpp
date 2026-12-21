@@ -295,6 +295,26 @@ namespace ge
 		panels["aiDraw"] = m_AiDraw;
 		root["panels"] = std::move(panels);
 
+		Json aiViews = Json::object();
+		for (const auto& [tree, view] : m_AiViews)
+		{
+			Json v = Json::object();
+			v["showAll"] = view.ShowAll;
+			v["cone"] = view.Cone;
+			v["action"] = view.Action;
+			v["team"] = view.Team;
+			v["guessMan"] = view.GuessMan;
+			v["guessPlayer"] = view.GuessPlayer;
+			v["going"] = view.Going;
+			v["predictSeconds"] = view.PredictSeconds;
+			v["marker"] = view.Marker;
+			v["beliefs"] = view.Beliefs;
+			v["blackboard"] = view.Blackboard;
+			aiViews[tree] = std::move(v);
+		}
+		root["aiViews"] = std::move(aiViews);
+		root["aiConesFullLength"] = m_AiConesFullLength;
+
 		if (const AudioSystem* audio = m_Context.Audio)
 		{
 			Json audioJson = Json::object();
@@ -379,6 +399,27 @@ namespace ge
 		ReadField(panels, "jobs", m_ShowJobs);
 		ReadField(panels, "benchmark", m_ShowBenchmark);
 		ReadField(panels, "aiDraw", m_AiDraw);
+		ReadField(settings, "aiConesFullLength", m_AiConesFullLength);
+		const Json& aiViews = JsonGet(settings, "aiViews");
+		if (aiViews.is_object())
+		{
+			for (auto it = aiViews.begin(); it != aiViews.end(); ++it)
+			{
+				AiView& view = GetAiView(it.key());
+				const Json& v = it.value();
+				ReadField(v, "showAll", view.ShowAll);
+				ReadField(v, "cone", view.Cone);
+				ReadField(v, "action", view.Action);
+				ReadField(v, "team", view.Team);
+				ReadField(v, "guessMan", view.GuessMan);
+				ReadField(v, "guessPlayer", view.GuessPlayer);
+				ReadField(v, "going", view.Going);
+				ReadField(v, "predictSeconds", view.PredictSeconds);
+				ReadField(v, "marker", view.Marker);
+				ReadField(v, "beliefs", view.Beliefs);
+				ReadField(v, "blackboard", view.Blackboard);
+			}
+		}
 
 		if (AudioSystem* audio = m_Context.Audio)
 		{
@@ -647,7 +688,9 @@ namespace ge
 		}
 		Scene& scene = *m_Context.SceneToEdit;
 
-		// First person: the camera where the game says the player's eyes are.
+		// First person: the camera where the game says the player's eyes are. The game is told which
+		// camera it is (the player's body has no head while the camera is in it).
+		m_Context.Game->SetPlayerViewInUse(scene, !m_FreeCameraInPlay);
 		Camera& camera = *m_Context.ViewCamera;
 		PlayerView view;
 		if (!m_FreeCameraInPlay && m_Context.Game->GetPlayerView(scene, view))
@@ -879,6 +922,11 @@ namespace ge
 		if (!keyboardOverUi && ImGui::IsKeyPressed(ImGuiKey_Tab, false))
 		{
 			options.ShowUi = !options.ShowUi;
+		}
+		// F1 or F11: full screen (no border), also while playing.
+		if (!keyboardOverUi && (ImGui::IsKeyPressed(ImGuiKey_F1, false) || ImGui::IsKeyPressed(ImGuiKey_F11, false)) && m_Context.AppWindow != nullptr)
+		{
+			m_Context.AppWindow->SetFullScreen(!m_Context.AppWindow->IsFullScreen());
 		}
 		// F3: the AI debugger's 3D view (cones, beliefs), also while playing.
 		if (!keyboardOverUi && ImGui::IsKeyPressed(ImGuiKey_F3, false))
@@ -1260,6 +1308,15 @@ namespace ge
 
 		if (ImGui::BeginMenu("Window"))
 		{
+			if (m_Context.AppWindow != nullptr)
+			{
+				bool fullScreen = m_Context.AppWindow->IsFullScreen();
+				if (ImGui::MenuItem("Full screen", "F1 / F11", &fullScreen))
+				{
+					m_Context.AppWindow->SetFullScreen(fullScreen);
+				}
+				ImGui::Separator();
+			}
 			ImGui::MenuItem("Hierarchy", nullptr, &m_ShowHierarchy);
 			ImGui::MenuItem("Inspector", nullptr, &m_ShowInspector);
 			ImGui::MenuItem("Grass and rendering", nullptr, &m_ShowGrass);
@@ -1889,6 +1946,94 @@ namespace ge
 		{
 			return { p.x, p.y, 2.f };
 		}
+
+		XMFLOAT3 OnGround(const XMFLOAT2& p)
+		{
+			return { p.x, p.y, 2.f };
+		}
+
+		/** What the game left on an agent's blackboard for the debugger (its Debug. keys), if anything. */
+		bool BoardPoint(const ai::Agent& agent, const char* key, XMFLOAT2& out)
+		{
+			if (!agent.Board.Has(key))
+			{
+				return false;
+			}
+			out = agent.Board.Get<XMFLOAT2>(key);
+			return true;
+		}
+
+		/**
+		 * Where the agent will be in seconds, roughly: from its velocity, accelerating towards its
+		 * MoveTarget at up to its MoveSpeed (or as fast as it is going), braking to stop on it; with no
+		 * target, slowing to a stop. The bots' own steering, in short (not the avoiding of others).
+		 */
+		XMFLOAT2 PredictPosition(const ai::Agent& agent, const XMFLOAT2& position, const XMFLOAT2& velocity, float seconds)
+		{
+			constexpr float kAcceleration = 1200.f;
+			constexpr float kBraking = 1400.f;
+			constexpr float kStep = 1.f / 60.f;
+			XMFLOAT2 target;
+			const bool hasTarget = BoardPoint(agent, "MoveTarget", target);
+			const float speed = std::max(agent.Board.Get<float>("MoveSpeed", 0.f), std::hypot(velocity.x, velocity.y));
+			XMFLOAT2 p = position;
+			XMFLOAT2 v = velocity;
+			for (float t = 0.f; t < seconds; t += kStep)
+			{
+				XMFLOAT2 want = { 0.f, 0.f };
+				if (hasTarget)
+				{
+					const float dx = target.x - p.x;
+					const float dy = target.y - p.y;
+					const float distance = std::hypot(dx, dy);
+					if (distance > 25.f)
+					{
+						const float wanted = std::min(speed, std::sqrt(2.f * 0.8f * kAcceleration * (distance - 25.f)));
+						want = { dx / distance * wanted, dy / distance * wanted };
+					}
+				}
+				const float limit = ((want.x != 0.f || want.y != 0.f) ? kAcceleration : kBraking) * kStep;
+				float ax = want.x - v.x;
+				float ay = want.y - v.y;
+				const float change = std::hypot(ax, ay);
+				if (change > limit)
+				{
+					ax *= limit / change;
+					ay *= limit / change;
+				}
+				v = { v.x + ax, v.y + ay };
+				p = { p.x + v.x * kStep, p.y + v.y * kStep };
+			}
+			return p;
+		}
+
+		/** The colour of a team part (Debug.TeamState): marking, covering, switched, attacking, crossing, cutting. */
+		uint32_t TeamStateColor(int state)
+		{
+			switch (state)
+			{
+			case 1: return DebugDraw::kCyan;
+			case 2: return DebugDraw::kMagenta;
+			case 3: return DebugDraw::kRed;
+			case 4: return DebugDraw::kBlue;
+			case 5: return DebugDraw::kOrange;
+			default: return 0xC0FFFFFF;
+			}
+		}
+	}
+
+	Editor::AiView& Editor::GetAiView(const std::string& tree)
+	{
+		auto found = m_AiViews.find(tree);
+		if (found == m_AiViews.end())
+		{
+			// First time: team-mates without the cone (they see wide), opponents with it.
+			AiView view;
+			const bool mates = tree.find("mate") != std::string::npos || tree.find("Friend") != std::string::npos;
+			view.Cone = !mates;
+			found = m_AiViews.emplace(tree, view).first;
+		}
+		return found->second;
 	}
 
 	void Editor::DrawAiPanel()
@@ -1902,19 +2047,69 @@ namespace ge
 
 		ImGui::Checkbox("Show in 3D (F3)", &m_AiDraw);
 		ImGui::SameLine();
-		ImGui::Checkbox("All agents", &m_AiDrawAll);
-		ImGui::SetItemTooltip("Off: only the agent selected below (or in the Hierarchy)");
-		ImGui::Checkbox("Vision cones", &m_AiDrawCones);
-		ImGui::SameLine();
-		ImGui::Checkbox("Real length", &m_AiConesFullLength);
+		ImGui::Checkbox("Cones at real length", &m_AiConesFullLength);
 		ImGui::SetItemTooltip("Every cone as long as the bot can see (AI Manager > Levels > Vision range).\nOff: only the selected bot's; the others 9 m, so a pitch full of cones stays readable.");
-		ImGui::SameLine();
-		ImGui::Checkbox("Beliefs", &m_AiDrawBeliefs);
-		ImGui::SetItemTooltip("Where the agent thinks others are (circles), joined to where they really are.\nGreen: in view now. Orange: remembered, going stale.\nSelected agent: its memory (dots, a sighting every 0.1 s) and its guess (magenta: last seen -> guess).");
-		ImGui::SameLine();
-		ImGui::Checkbox("Blackboard points", &m_AiDrawBlackboard);
 
 		const std::vector<AgentRef> agents = FindAgents(*m_Context.SceneToEdit);
+
+		// ---- What to draw, per tree (Opponent, Team-mate, Chaser) ----
+		{
+			std::map<std::string, int> counts;
+			std::map<std::string, std::pair<bool, bool>> hasGuesses;	// the game left: his man's guess / a marker
+			for (const AgentRef& ref : agents)
+			{
+				const std::string& tree = ref.Agent->GetTree()->GetName();
+				++counts[tree];
+				std::pair<bool, bool>& has = hasGuesses[tree];
+				has.first |= ref.Agent->Board.Has("Debug.GuessPlayer");
+				has.second |= ref.Agent->Board.Has("Debug.Marker");
+			}
+			ImGui::TextDisabled("Per tree: tick \"all\" to draw every one of them (off: only the selected one).");
+			for (const auto& [tree, count] : counts)
+			{
+				AiView& view = GetAiView(tree);
+				ImGui::PushID(tree.c_str());
+				ImGui::Checkbox("##all", &view.ShowAll);
+				ImGui::SetItemTooltip("Draw every %s (%d). Off: only the selected one.", tree.c_str(), count);
+				ImGui::SameLine();
+				if (ImGui::TreeNode("##view", "All %s (%d)", tree.c_str(), count))
+				{
+					const bool guesses = hasGuesses[tree].first;
+					const bool marker = hasGuesses[tree].second;
+					ImGui::Checkbox("Vision cone", &view.Cone);
+					ImGui::SameLine();
+					ImGui::Checkbox("Current action", &view.Action);
+					ImGui::SameLine();
+					ImGui::Checkbox("Team action", &view.Team);
+					ImGui::SetItemTooltip("Its part in the team, under its action: marking whom, covering a gap, switched marks,\nthe team's attacker or stood down; crossing, cutting. A line to its man (opponents) in the\nsame colour: white marking, cyan covering, magenta just switched, red attacking / stood down,\nblue crossing, orange cutting.");
+					if (guesses)
+					{
+						ImGui::Checkbox("Guess of its man", &view.GuessMan);
+						ImGui::SetItemTooltip("Where it believes the man it marks is (magenta, \"man?\"), joined to where he really is.");
+						ImGui::SameLine();
+						ImGui::Checkbox("Guess of the player", &view.GuessPlayer);
+						ImGui::SetItemTooltip("Where it believes the player is (orange, \"player?\").");
+					}
+					if (marker)
+					{
+						ImGui::Checkbox("Its marker", &view.Marker);
+						ImGui::SetItemTooltip("A line to the opponent marking it: red while he is looking at it, grey while he looks away\n(when a cut can start).");
+					}
+					ImGui::Checkbox("Where it is going", &view.Going);
+					ImGui::SetItemTooltip("Its move target (cyan dot and line), and where it will be in the time below (white ring),\nfrom its speed and its target (its avoiding of others not included).");
+					ImGui::SameLine();
+					ImGui::SetNextItemWidth(110.f);
+					ImGui::SliderFloat("in (s)", &view.PredictSeconds, 0.05f, 3.f, "%.2f");
+					ImGui::Checkbox("Beliefs and memory", &view.Beliefs);
+					ImGui::SetItemTooltip("Where it thinks the others are (circles), joined to where they really are. Green: in view;\norange: remembered. The selected one also its memory (a sighting every 0.1 s) and its guesses.");
+					ImGui::SameLine();
+					ImGui::Checkbox("Blackboard points", &view.Blackboard);
+					ImGui::SetItemTooltip("Every point on the selected one's blackboard, by name.");
+					ImGui::TreePop();
+				}
+				ImGui::PopID();
+			}
+		}
 		if (agents.empty())
 		{
 			ImGui::Separator();
@@ -1925,11 +2120,12 @@ namespace ge
 
 		// ---- The list: pick one (it becomes the editor's selection) ----
 		const AgentRef* selected = nullptr;
-		if (ImGui::BeginTable("##agents", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImVec2(0.f, 150.f)))
+		if (ImGui::BeginTable("##agents", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImVec2(0.f, 170.f)))
 		{
 			ImGui::TableSetupColumn("Agent");
 			ImGui::TableSetupColumn("Tree");
 			ImGui::TableSetupColumn("Doing");
+			ImGui::TableSetupColumn("In the team");
 			ImGui::TableHeadersRow();
 			for (const AgentRef& agent : agents)
 			{
@@ -1951,6 +2147,8 @@ namespace ge
 				ImGui::TableNextColumn();
 				const char* action = GetRunningAction(*agent.Agent);
 				ImGui::TextUnformatted(action != nullptr ? action : "-");
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(agent.Agent->DebugNote.empty() ? "-" : agent.Agent->DebugNote.c_str());
 			}
 			ImGui::EndTable();
 		}
@@ -2094,25 +2292,107 @@ namespace ge
 		DebugDraw& draw = DebugDraw::Get();
 		for (const AgentRef& ref : FindAgents(*m_Context.SceneToEdit))
 		{
+			const ai::Agent& agent = *ref.Agent;
+			const AiView& view = GetAiView(agent.GetTree()->GetName());
 			const bool isSelected = ref.Object->GetId() == m_Selection;
-			if (!m_AiDrawAll && !isSelected)
+
+			// Its velocity, from where it was at its last think (game time: still while paused).
+			const XMFLOAT3& position = ref.Object->GetTransform().Position;
+			AiMotion& motion = m_AiMotion[ref.Object->GetId()];
+			const double thinkTime = agent.GetLastThinkTime();
+			if (thinkTime != motion.Time)
+			{
+				const double dt = thinkTime - motion.Time;
+				motion.Velocity = motion.Time >= 0.0 && dt > 0.0 && dt < 0.5
+					? XMFLOAT2{ (float)((position.x - motion.Position.x) / dt), (float)((position.y - motion.Position.y) / dt) }
+					: XMFLOAT2{ 0.f, 0.f };
+				motion.Position = position;
+				motion.Time = thinkTime;
+			}
+
+			if (!view.ShowAll && !isSelected)
 			{
 				continue;
 			}
-			const ai::Agent& agent = *ref.Agent;
 			const ai::Perception& senses = agent.Senses;
 			const XMFLOAT3 eye = OnGround(senses.GetEye());
+			const XMFLOAT3 feet = OnGround(position);
 
-			if (m_AiDrawCones)
+			if (view.Cone)
 			{
-				// At its real range; or (Real length off) only the selected bot's, the others short, so a
+				// At its real range; or (real length off) only the selected bot's, the others short, so a
 				// pitch full of cones stays readable (the real range is in the panel).
 				const float range = isSelected || m_AiConesFullLength ? senses.Settings.VisionRange : std::min(senses.Settings.VisionRange, 900.f);
 				draw.AddCone(eye, senses.GetLookYaw(), senses.Settings.VisionHalfAngle, range, isSelected ? DebugDraw::kYellow : DebugDraw::kGrey, isSelected ? 2.f : 1.f);
 				draw.AddCircle(eye, senses.Settings.NearSenseRadius, isSelected ? DebugDraw::kYellow : DebugDraw::kGrey, 20, 1.f);
 			}
 
-			if (m_AiDrawBeliefs && (isSelected || m_AiDrawAll))
+			// Over its head: the action, and under it its part in the team.
+			std::string label;
+			if (view.Action)
+			{
+				const char* action = GetRunningAction(agent);
+				label = action != nullptr ? action : "-";
+			}
+			const int teamState = agent.Board.Get<int>("Debug.TeamState", 0);
+			if (view.Team && !agent.DebugNote.empty())
+			{
+				label += (label.empty() ? "" : "\n") + agent.DebugNote;
+			}
+			if (!label.empty())
+			{
+				draw.AddText({ position.x, position.y, 215.f }, label, isSelected ? DebugDraw::kYellow : (view.Team && teamState != 0 ? TeamStateColor(teamState) : DebugDraw::kWhite));
+			}
+			XMFLOAT2 point;
+			if (view.Team && BoardPoint(agent, "Debug.Man", point))
+			{
+				draw.AddLine(feet, OnGround(point), TeamStateColor(teamState), teamState != 0 ? 2.f : 1.f);
+			}
+
+			if (view.GuessMan && BoardPoint(agent, "Debug.GuessMan", point))
+			{
+				draw.AddCircle(OnGround(point), 35.f, DebugDraw::kMagenta, 14, 2.f);
+				draw.AddText(OnGround(point), "man?", DebugDraw::kMagenta);
+				XMFLOAT2 man;
+				if (BoardPoint(agent, "Debug.Man", man))
+				{
+					draw.AddLine(OnGround(point), OnGround(man), 0x80F060F0, 1.f);
+				}
+			}
+			if (view.GuessPlayer && BoardPoint(agent, "Debug.GuessPlayer", point))
+			{
+				draw.AddCircle(OnGround(point), 40.f, DebugDraw::kOrange, 14, 2.f);
+				draw.AddText(OnGround(point), "player?", DebugDraw::kOrange);
+				draw.AddLine(feet, OnGround(point), 0x602090FF, 1.f);
+			}
+			if (view.Marker && BoardPoint(agent, "Debug.Marker", point))
+			{
+				const bool watching = agent.Board.Get<bool>("Debug.MarkerWatching");
+				draw.AddLine(feet, OnGround(point), watching ? DebugDraw::kRed : DebugDraw::kGrey, watching ? 2.f : 1.f);
+			}
+
+			if (view.Going)
+			{
+				if (BoardPoint(agent, "MoveTarget", point))
+				{
+					draw.AddLine(feet, OnGround(point), 0xA0F0E040, 1.f);
+					draw.AddPoint(OnGround(point), 22.f, DebugDraw::kCyan);
+				}
+				const XMFLOAT2 ahead = PredictPosition(agent, { position.x, position.y }, motion.Velocity, view.PredictSeconds);
+				if (std::hypot(ahead.x - position.x, ahead.y - position.y) > 10.f)
+				{
+					draw.AddLine(feet, OnGround(ahead), 0x90FFFFFF, 1.f);
+					draw.AddCircle(OnGround(ahead), 28.f, DebugDraw::kWhite, 12, 1.5f);
+					if (isSelected)
+					{
+						char text[32];
+						std::snprintf(text, sizeof(text), "in %.2f s", view.PredictSeconds);
+						draw.AddText(OnGround(ahead), text, DebugDraw::kWhite);
+					}
+				}
+			}
+
+			if (view.Beliefs)
 			{
 				for (const ai::KnownStimulus& known : senses.GetKnown())
 				{
@@ -2159,34 +2439,32 @@ namespace ge
 				}
 			}
 
-			if (m_AiDrawBlackboard && isSelected)
+			if (view.Blackboard && isSelected)
 			{
-				// Every point the agent has in mind, by name.
+				// Every point the agent has in mind, by name (not the debugger's own Debug. notes).
 				for (const ai::Blackboard::Entry& entry : agent.Board.GetEntries())
 				{
-					XMFLOAT3 point = {};
+					if (entry.Key.rfind("Debug.", 0) == 0)
+					{
+						continue;
+					}
+					XMFLOAT3 at = {};
 					if (const XMFLOAT2* p2 = std::get_if<XMFLOAT2>(&entry.Value))
 					{
-						point = { p2->x, p2->y, 2.f };
+						at = { p2->x, p2->y, 2.f };
 					}
 					else if (const XMFLOAT3* p3 = std::get_if<XMFLOAT3>(&entry.Value))
 					{
-						point = OnGround(*p3);
+						at = OnGround(*p3);
 					}
 					else
 					{
 						continue;
 					}
-					draw.AddPoint(point, 25.f, DebugDraw::kCyan);
-					draw.AddLine(eye, point, 0x60F0E040, 1.f);
-					draw.AddText(point, entry.Key, DebugDraw::kCyan);
+					draw.AddPoint(at, 25.f, DebugDraw::kCyan);
+					draw.AddLine(eye, at, 0x60F0E040, 1.f);
+					draw.AddText(at, entry.Key, DebugDraw::kCyan);
 				}
-			}
-
-			if (const char* action = GetRunningAction(agent); action != nullptr && (isSelected || m_AiDrawAll))
-			{
-				const XMFLOAT3& position = ref.Object->GetTransform().Position;
-				draw.AddText({ position.x, position.y, 215.f }, action, isSelected ? DebugDraw::kYellow : DebugDraw::kWhite);
 			}
 		}
 	}

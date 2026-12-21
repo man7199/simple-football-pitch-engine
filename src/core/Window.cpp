@@ -100,6 +100,34 @@ namespace ge
 		ShowWindow(m_Handle, SW_MAXIMIZE);
 	}
 
+	void Window::SetFullScreen(bool fullScreen)
+	{
+		if (m_Handle == nullptr || fullScreen == m_FullScreen)
+		{
+			return;
+		}
+		if (fullScreen)
+		{
+			MONITORINFO monitor = { sizeof(MONITORINFO) };
+			m_WindowedPlacement.length = sizeof(WINDOWPLACEMENT);
+			if (!GetWindowPlacement(m_Handle, &m_WindowedPlacement) || !GetMonitorInfoW(MonitorFromWindow(m_Handle, MONITOR_DEFAULTTONEAREST), &monitor))
+			{
+				return;
+			}
+			m_WindowedStyle = GetWindowLongW(m_Handle, GWL_STYLE);
+			SetWindowLongW(m_Handle, GWL_STYLE, m_WindowedStyle & ~WS_OVERLAPPEDWINDOW);
+			const RECT& r = monitor.rcMonitor;
+			SetWindowPos(m_Handle, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+		}
+		else
+		{
+			SetWindowLongW(m_Handle, GWL_STYLE, m_WindowedStyle);
+			SetWindowPlacement(m_Handle, &m_WindowedPlacement);
+			SetWindowPos(m_Handle, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+		}
+		m_FullScreen = fullScreen;
+	}
+
 	void Window::SetTitle(const wchar_t* title)
 	{
 		SetWindowTextW(m_Handle, title);

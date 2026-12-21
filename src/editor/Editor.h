@@ -7,8 +7,10 @@
 #include "scene/Scene.h"
 
 #include <DirectXMath.h>
+#include <map>
 #include <optional>
 #include <string>
+#include <unordered_map>
 
 namespace ge
 {
@@ -257,13 +259,34 @@ namespace ge
 		float m_SavedCameraPitch = 0.f;
 		float m_SavedCameraFov = 1.f;
 
-		// AI debugger: 3D shapes on/off (F3), for every agent or the selected one, and which layers.
+		// AI debugger: 3D shapes on/off (F3); per tree (Opponent, Team-mate, ...): show all of them or
+		// only the selected one, and which layers.
+		struct AiView
+		{
+			bool ShowAll = true;		// every agent with this tree (off: only the selected one)
+			bool Cone = true;
+			bool Action = true;			// the action it is running, over its head
+			bool Team = true;			// its part in the team (agent.DebugNote), and a line to its man / marker
+			bool GuessMan = true;		// Debug.GuessMan: where it believes its man is
+			bool GuessPlayer = false;	// Debug.GuessPlayer: where it believes the player is
+			bool Going = true;			// MoveTarget, and where it will be in PredictSeconds
+			float PredictSeconds = 0.5f;
+			bool Marker = true;			// Debug.Marker: the opponent marking it (red: watching it)
+			bool Beliefs = false;		// where it thinks the others are; the selected one also its memory
+			bool Blackboard = false;	// every point on its blackboard, named (the selected one)
+		};
+		AiView& GetAiView(const std::string& tree);
+		std::map<std::string, AiView> m_AiViews;
 		bool m_AiDraw = false;
-		bool m_AiDrawAll = true;
-		bool m_AiDrawCones = true;
 		bool m_AiConesFullLength = true;	// every cone at its real vision range (off: only the selected one; the rest 9 m)
-		bool m_AiDrawBeliefs = true;
-		bool m_AiDrawBlackboard = true;
+		// Each agent's last position and the think time it was at, for its velocity ("where it will be").
+		struct AiMotion
+		{
+			DirectX::XMFLOAT3 Position = {};
+			double Time = -1.0;
+			DirectX::XMFLOAT2 Velocity = {};
+		};
+		std::unordered_map<uint32_t, AiMotion> m_AiMotion;
 
 		// Saving.
 		std::string m_SavedSceneText;		// the scene file's text as last saved or loaded, to notice changes

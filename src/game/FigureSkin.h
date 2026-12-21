@@ -62,6 +62,9 @@ namespace ge
 	/** Each part's bone for these frames (bones has room for SkinnedPart::kMaxBones; the rest are identity). */
 	void ComputeSkinMatrices(const FigureSkin& skin, const figure::PartFrame frames[figure::kPartCount], DirectX::XMFLOAT4X4* bones);
 
+	/** A bone that shrinks what it carries to a point at its joint (the head, hidden from inside it). */
+	void CollapseSkinBone(const FigureSkin& skin, const figure::PartFrame& frame, int part, DirectX::XMFLOAT4X4& bone);
+
 	/**
 	 * The figure part a joint name stands for (figure::PartIndex), or -1 when the name says nothing
 	 * (it then follows its parent). Knows the common rigs' names: Mixamo (LeftUpLeg), Unreal

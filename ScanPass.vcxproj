@@ -40,7 +40,7 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Label="Vcpkg">
-    <!-- vcpkg.json (nlohmann-json): Visual Studio installs it into vcpkg_installed\ before building. -->
+    <!-- vcpkg.json (nlohmann-json, cgltf, llama-cpp): Visual Studio installs them into vcpkg_installed\ before building. -->
     <VcpkgEnableManifest>true</VcpkgEnableManifest>
   </PropertyGroup>
   <PropertyGroup>
@@ -62,7 +62,10 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>d3d12.lib;dxgi.lib;dxguid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>d3d12.lib;dxgi.lib;dxguid.lib;delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- llama.cpp (vcpkg llama-cpp, Endless AI director): loaded only when the director first asks the model, so the
+           game also starts where its DLLs are missing (the director then uses its rules). -->
+      <DelayLoadDLLs>llama.dll;ggml.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
     </Link>
     <PostBuildEvent>
       <Command>if exist "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxcompiler.dll" copy /Y "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxcompiler.dll" "$(OutDir)" &gt;nul &amp;&amp; if exist "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" copy /Y "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(OutDir)" &gt;nul</Command>
@@ -88,7 +91,10 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>d3d12.lib;dxgi.lib;dxguid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>d3d12.lib;dxgi.lib;dxguid.lib;delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- llama.cpp (vcpkg llama-cpp, Endless AI director): loaded only when the director first asks the model, so the
+           game also starts where its DLLs are missing (the director then uses its rules). -->
+      <DelayLoadDLLs>llama.dll;ggml.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
     </Link>
     <PostBuildEvent>
       <Command>if exist "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxcompiler.dll" copy /Y "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxcompiler.dll" "$(OutDir)" &gt;nul &amp;&amp; if exist "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" copy /Y "$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxil.dll" "$(OutDir)" &gt;nul</Command>
@@ -114,6 +120,8 @@
     <ClCompile Include="src\game\Prefabs.cpp" />
     <ClCompile Include="src\game\ScanPassGame.cpp" />
     <ClCompile Include="src\game\SoundEvents.cpp" />
+    <ClCompile Include="src\game\EndlessDirector.cpp" />
+    <ClCompile Include="src\game\LlmDirector.cpp" />
     <ClCompile Include="src\game\TeamRules.cpp" />
     <ClCompile Include="src\ui\GameHud.cpp" />
   </ItemGroup>
@@ -134,6 +142,8 @@
     <ClInclude Include="src\game\Prefabs.h" />
     <ClInclude Include="src\game\ScanPassGame.h" />
     <ClInclude Include="src\game\SoundEvents.h" />
+    <ClInclude Include="src\game\EndlessDirector.h" />
+    <ClInclude Include="src\game\LlmDirector.h" />
     <ClInclude Include="src\game\TeamRules.h" />
     <ClInclude Include="src\ui\GameHud.h" />
   </ItemGroup>

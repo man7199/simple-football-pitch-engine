@@ -1,6 +1,7 @@
 {
   "dependencies": [
     "cgltf",
+    "llama-cpp",
     "nlohmann-json"
   ]
 }

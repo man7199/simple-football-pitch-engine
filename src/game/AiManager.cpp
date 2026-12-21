@@ -147,10 +147,13 @@ namespace ge
 
 		football::TeamRulesSettings& team = TeamRules;
 		team.FromLevel = std::clamp(team.FromLevel, 1, 99);
-		team.CoverWithin = std::max(team.CoverWithin, 0.f);
-		team.CoverLean = std::clamp(team.CoverLean, 0.f, 1.f);
+		LaneBlockerDistance = std::clamp(LaneBlockerDistance, 0.f, 3000.f);
+		team.GapLean = std::clamp(team.GapLean, 0.f, 2000.f);
+		team.GapLeanFalloff = std::clamp(team.GapLeanFalloff, 0.f, 2.f);
 		team.SwapGain = std::max(team.SwapGain, 0.f);
 		team.SwapEvery = std::clamp(team.SwapEvery, 0.05f, 10.f);
+		team.SwitchWithin = std::clamp(team.SwitchWithin, 10.f, 5000.f);
+		team.HoldUntilWithin = std::clamp(team.HoldUntilWithin, 10.f, 3000.f);
 
 		football::ListenSettings& l = Listen;
 		l.Delay = std::clamp(l.Delay, 0.f, 10.f);
@@ -165,10 +168,18 @@ namespace ge
 		x.Within = std::clamp(x.Within, 100.f, 5000.f);
 		x.Chance = std::clamp(x.Chance, 0.f, 1.f);
 		x.CheckEvery = std::clamp(x.CheckEvery, 0.05f, 30.f);
+		x.RunTime = std::clamp(x.RunTime, 0.2f, 30.f);
 		x.Cooldown = std::clamp(x.Cooldown, 0.f, 60.f);
 		x.SpeedScale = std::clamp(x.SpeedScale, 0.2f, 4.f);
-		x.MaxTime = std::clamp(x.MaxTime, 0.2f, 10.f);
 		x.PassApart = std::clamp(x.PassApart, 0.f, 1000.f);
+
+		football::EndlessDirectorSettings& d = Director;
+		d.LevelsPerBatch = std::clamp(d.LevelsPerBatch, 1, 100);
+		d.MaxChanges = std::clamp(d.MaxChanges, 0, 5);
+		d.MaxStepsPerChange = std::clamp(d.MaxStepsPerChange, 1, 5);
+		d.Threads = std::clamp(d.Threads, 1, 16);
+		d.TimeoutSeconds = std::clamp(d.TimeoutSeconds, 1.f, 300.f);
+		d.MaxTokens = std::clamp(d.MaxTokens, 32, 1000);
 
 		football::CutSettings& c = Cuts;
 		c.MarkerWithin = std::max(c.MarkerWithin, 0.f);
@@ -272,6 +283,7 @@ namespace ge
 		chaser["giveUpDistance"] = Chaser.GiveUpDistance;
 		chaser["reactionScale"] = Chaser.ReactionScale;
 		characters["chaser"] = std::move(chaser);
+		characters["laneBlockerDistance"] = LaneBlockerDistance;
 		out["characters"] = std::move(characters);
 
 		Json sneak = Json::object();
@@ -331,21 +343,36 @@ namespace ge
 		cross["within"] = Cross.Within;
 		cross["chance"] = Cross.Chance;
 		cross["checkEvery"] = Cross.CheckEvery;
+		cross["runTime"] = Cross.RunTime;
 		cross["cooldown"] = Cross.Cooldown;
 		cross["speedScale"] = Cross.SpeedScale;
-		cross["maxTime"] = Cross.MaxTime;
 		cross["passApart"] = Cross.PassApart;
 		out["crossingRuns"] = std::move(cross);
+
+		Json director = Json::object();
+		director["enabled"] = Director.Enabled;
+		director["levelsPerBatch"] = Director.LevelsPerBatch;
+		director["maxChanges"] = Director.MaxChanges;
+		director["maxStepsPerChange"] = Director.MaxStepsPerChange;
+		director["useLlm"] = Director.UseLlm;
+		director["modelPath"] = Director.ModelPath;
+		director["threads"] = Director.Threads;
+		director["timeoutSeconds"] = Director.TimeoutSeconds;
+		director["maxTokens"] = Director.MaxTokens;
+		out["endlessDirector"] = std::move(director);
 
 		Json team = Json::object();
 		team["fromLevel"] = TeamRules.FromLevel;
 		team["coverFreeMan"] = TeamRules.CoverFreeMan;
-		team["coverWithin"] = TeamRules.CoverWithin;
-		team["coverLean"] = TeamRules.CoverLean;
+		team["gapLean"] = TeamRules.GapLean;
+		team["gapLeanFalloff"] = TeamRules.GapLeanFalloff;
 		team["oneAttackAtATime"] = TeamRules.OneAttackAtATime;
 		team["swapMarks"] = TeamRules.SwapMarks;
 		team["swapGain"] = TeamRules.SwapGain;
 		team["swapEvery"] = TeamRules.SwapEvery;
+		team["switchOnCross"] = TeamRules.SwitchOnCross;
+		team["switchWithin"] = TeamRules.SwitchWithin;
+		team["holdUntilWithin"] = TeamRules.HoldUntilWithin;
 		out["enemyTeamRules"] = std::move(team);
 	}
 
@@ -415,6 +442,7 @@ namespace ge
 		};
 		loadTeam(JsonGet(characters, "friends"), Friends, football::kFriendTypeCount);
 		loadTeam(JsonGet(characters, "enemies"), Enemies, football::kRolledEnemyTypeCount);
+		ReadField(characters, "laneBlockerDistance", LaneBlockerDistance);	// older files: none (2 m)
 		const Json& f4 = JsonGet(characters, "f4");
 		ReadField(f4, "wakesUp", ArmsCrossed.WakesUp);
 		ReadField(f4, "wakeAfterMin", ArmsCrossed.WakeAfterMin);
@@ -435,12 +463,15 @@ namespace ge
 		const Json& team = JsonGet(in, "enemyTeamRules");	// older files: none (the defaults: on)
 		ReadField(team, "fromLevel", TeamRules.FromLevel);
 		ReadField(team, "coverFreeMan", TeamRules.CoverFreeMan);
-		ReadField(team, "coverWithin", TeamRules.CoverWithin);
-		ReadField(team, "coverLean", TeamRules.CoverLean);
+		ReadField(team, "gapLean", TeamRules.GapLean);	// older files: none (150 cm, 1)
+		ReadField(team, "gapLeanFalloff", TeamRules.GapLeanFalloff);
 		ReadField(team, "oneAttackAtATime", TeamRules.OneAttackAtATime);
 		ReadField(team, "swapMarks", TeamRules.SwapMarks);
 		ReadField(team, "swapGain", TeamRules.SwapGain);
 		ReadField(team, "swapEvery", TeamRules.SwapEvery);
+		ReadField(team, "switchOnCross", TeamRules.SwitchOnCross);	// older files: none (on, 4 m, 3 m)
+		ReadField(team, "switchWithin", TeamRules.SwitchWithin);
+		ReadField(team, "holdUntilWithin", TeamRules.HoldUntilWithin);
 
 		const Json& cuts = JsonGet(in, "cuts");	// older files: none (the defaults: on)
 		ReadField(cuts, "enabled", Cuts.Enabled);
@@ -471,10 +502,21 @@ namespace ge
 		ReadField(cross, "within", Cross.Within);
 		ReadField(cross, "chance", Cross.Chance);
 		ReadField(cross, "checkEvery", Cross.CheckEvery);
+		ReadField(cross, "runTime", Cross.RunTime);
 		ReadField(cross, "cooldown", Cross.Cooldown);
 		ReadField(cross, "speedScale", Cross.SpeedScale);
-		ReadField(cross, "maxTime", Cross.MaxTime);
 		ReadField(cross, "passApart", Cross.PassApart);
+
+		const Json& director = JsonGet(in, "endlessDirector");	// older files: none (the defaults: on)
+		ReadField(director, "enabled", Director.Enabled);
+		ReadField(director, "levelsPerBatch", Director.LevelsPerBatch);
+		ReadField(director, "maxChanges", Director.MaxChanges);
+		ReadField(director, "maxStepsPerChange", Director.MaxStepsPerChange);
+		ReadField(director, "useLlm", Director.UseLlm);
+		ReadField(director, "modelPath", Director.ModelPath);
+		ReadField(director, "threads", Director.Threads);
+		ReadField(director, "timeoutSeconds", Director.TimeoutSeconds);
+		ReadField(director, "maxTokens", Director.MaxTokens);
 
 		const Json& sneak = JsonGet(in, "sneak");
 		ReadField(sneak, "enabled", Sneak.Enabled);

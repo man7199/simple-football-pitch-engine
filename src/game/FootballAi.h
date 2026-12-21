@@ -89,7 +89,7 @@ namespace ge
 			SideTrap = 1,	// stands a step to the side of his man, leaving the lane open, and jumps into it the
 							// moment the pass is played (quick reactions)
 			LaneBlocker = 2,// always on the lane between the passer and his man, but slow: he sees half a second late
-			Shadow = 3,		// hides behind his man, and steps into the lane at once when the passer looks at him
+			Shadow = 3,		// hides behind his man, and steps into the lane at once when the passer starts charging a kick
 			Sneak = 4,		// creeps up to steal the ball as soon as the player stops looking at him (sooner, from
 							// further and faster than the others)
 			Chaser = 5		// ENDLESS only, not rolled: comes from behind the player and runs him down (ChaserSettings)
@@ -202,8 +202,11 @@ namespace ge
 		/**
 		 * Enemy team rules (AI Manager > Enemy team rules): what the opponents do as a team, decided
 		 * once a frame before they think (TeamRules.h) and handed to them as orders.
-		 *   Cover the free man   when a marker leaves his man (sneaking, tackling), the nearest other
-		 *                        marker stands between his own man and the free one
+		 *   Cover the gaps       when a marker leaves his man (sneaking, tackling), all the others become
+		 *                        one team: n team-mates round the player (in order, the widest gap left
+		 *                        out) have n-1 gaps between neighbours, one per opponent left. Each takes
+		 *                        a gap and stands in its middle, leaned away from the team-mate behind
+		 *                        the player's back: GapLean, x GapLeanFalloff per gap further from him
 		 *   One attack at a time at most one opponent sneaks or tackles; a second one that starts in
 		 *                        the same moment stands down (his crouch becomes a fake)
 		 *   Swap marks           two markers whose men have crossed hand them over instead of chasing
@@ -212,13 +215,16 @@ namespace ge
 		struct TeamRulesSettings
 		{
 			int FromLevel = 2;					// the first level they play as a team (1 = Beginner); ENDLESS always
-			bool CoverFreeMan = true;
-			float CoverWithin = 1500.f;			// cm: a coverer further than this from the gap does not go
-			float CoverLean = 0.3f;				// 0: halfway; more: closer to the man nearer the passer (the shorter pass)
+			bool CoverFreeMan = true;			// Cover the gaps
+			float GapLean = 150.f;				// cm off the middle of the gap, away from the team-mate behind the player
+			float GapLeanFalloff = 1.f;			// x per gap further from him (1: every gap the same; less: the far ones nearer the middle)
 			bool OneAttackAtATime = true;
 			bool SwapMarks = true;
 			float SwapGain = 300.f;				// cm the two markers must save between them (no swapping back and forth)
 			float SwapEvery = 0.5f;				// seconds between looks for a swap
+			bool SwitchOnCross = true;			// two markers close together whose men are on a crossing run together swap men (once a run) ...
+			float SwitchWithin = 400.f;			// cm: ... when the two markers are this close
+			float HoldUntilWithin = 300.f;		// cm: then each stands his ground until his new man is this near (or the run ends)
 		};
 
 		/**
@@ -262,8 +268,10 @@ namespace ge
 
 		/**
 		 * Crossing runs (AI Manager > Team-mates: crossing runs): two team-mates close to each other may
-		 * swap places, both running through the point between them, so they cross (and take each
-		 * other's area). Their markers have to sort out who takes whom (Enemy team rules > Swap marks).
+		 * cross: each sets off towards the other (keeping to his right, PassApart between their lines),
+		 * and keeps running that way, through and past him, for RunTime; Cooldown after that, either
+		 * may cross again. They take each other's area. Their markers have to sort out who takes whom (Enemy team
+		 * rules > Swap marks).
 		 * Plain team-mates, F1s and F2s, while the player has the ball, on levels where they move.
 		 */
 		struct CrossSettings
@@ -272,9 +280,9 @@ namespace ge
 			float Within = 1000.f;			// cm: two team-mates this close may cross
 			float Chance = 0.15f;			// 0..1, each check, for each pair close enough
 			float CheckEvery = 1.f;			// s
-			float Cooldown = 6.f;			// s before either crosses again
+			float RunTime = 3.f;			// s a crossing run lasts
+			float Cooldown = 3.f;			// s after a run before either may cross again
 			float SpeedScale = 1.1f;		// x the team's speed
-			float MaxTime = 4.f;			// s: a crossing run not done by then ends
 			float PassApart = 140.f;		// cm between their two lines: they pass shoulder to shoulder, not into each other
 		};
 
@@ -392,7 +400,10 @@ namespace ge
 			uint8_t Type = 0;					// FriendType or EnemyType
 			float LookYaw = 0.f;				// degrees: where its head points
 			// Opponents: orders from the enemy team rules (TeamRules)
-			int CoverFriend = -1;				// also cover this free team-mate: stand between him and its own man
+			int CoverFriend = -1;				// covering a gap (team): the team-mate he leans towards ...
+			DirectX::XMFLOAT2 CoverSpot = {};	// ... and where he stands
+			bool Hold = false;					// switched on a crossing run: stands at HoldSpot until his new man comes near
+			DirectX::XMFLOAT2 HoldSpot = {};
 			bool StandDown = false;				// another started an attack at the same moment: stop
 			// Opponents: what they last heard of a team-mate's run (Listening)
 			int HeardFriend = -1;
@@ -401,7 +412,7 @@ namespace ge
 			DirectX::XMFLOAT2 HeardVelocity = {};
 			// Team-mates: a crossing run with another (CrossSettings)
 			int CrossWith = -1;
-			DirectX::XMFLOAT2 CrossTarget = {};
+			DirectX::XMFLOAT2 CrossDirection = {};	// unit: the way he runs
 		};
 
 		/**
@@ -422,7 +433,7 @@ namespace ge
 			DirectX::XMFLOAT3 Ball = {};
 			DirectX::XMFLOAT3 BallVelocity = {};
 			DirectX::XMFLOAT2 Player = {};
-
+			bool PlayerCharging = false;	// the player is holding the kick, charging its power
 			std::vector<BotFacts> Friends;
 			std::vector<BotFacts> Enemies;
 			int HolderFriend = -1;
@@ -488,6 +499,13 @@ namespace ge
 			inline constexpr const char* Index = "Index";				// int: its slot in World::Friends / Enemies
 			inline constexpr const char* MoveTarget = "MoveTarget";		// float2: go there ...
 			inline constexpr const char* MoveSpeed = "MoveSpeed";		// float: ... at this speed; absent: stand
+			// The AI debugger's (NoteForDebugger): not acted on.
+			inline constexpr const char* DebugTeamState = "Debug.TeamState";		// int: 0 marking, 1 covering, 2 just switched, 3 attacking / stood down, 4 crossing, 5 cutting
+			inline constexpr const char* DebugMan = "Debug.Man";					// float2: his man, really
+			inline constexpr const char* DebugGuessMan = "Debug.GuessMan";			// float2: where he believes his man is
+			inline constexpr const char* DebugGuessPlayer = "Debug.GuessPlayer";	// float2: where he believes the player is
+			inline constexpr const char* DebugMarker = "Debug.Marker";				// float2: (team-mate) the opponent marking him
+			inline constexpr const char* DebugMarkerWatching = "Debug.MarkerWatching";	// bool: ... looking at him
 			inline constexpr const char* SlowFrom = "SlowFrom";			// float cm: ... slowing down from at least this far out (marking)
 			inline constexpr const char* FaceTarget = "FaceTarget";		// float2: body turns to it when standing
 			inline constexpr const char* LookTarget = "LookTarget";		// float2: the head looks at it
@@ -520,6 +538,15 @@ namespace ge
 		 * look again). seed makes its random choices its own.
 		 */
 		void ResetAgent(ai::Agent& agent, const ai::BehaviorTree& tree, int index, uint32_t seed, double now);
+
+		/**
+		 * After it thinks: notes for the AI debugger, which it does not act on. agent.DebugNote: its
+		 * part in the team (marking whom, covering a gap, switched, the team's attacker, stood down;
+		 * crossing, cutting). Board keys (read by the debugger, keys::Debug...): opponents the guess of
+		 * their man and of the player, their man really; team-mates the opponent marking them and
+		 * whether he is watching.
+		 */
+		void NoteForDebugger(ai::Agent& agent, const World& world, double now, bool opponent);
 
 		/** The reaction time an opponent of that type gets on a level's profile. */
 		/** A character's reaction time: base (the level's, or the team-mates' 0.15 s) scaled, at least its minimum. */

@@ -4,6 +4,8 @@
 #include "core/Input.h"
 #include "game/BallComponent.h"
 #include "game/BotComponent.h"
+#include "game/Figure.h"
+#include "render/MeshRenderer.h"
 #include "scene/Scene.h"
 
 #include <algorithm>
@@ -117,6 +119,38 @@ namespace ge
 		UpdateMovement(deltaSeconds);
 		PushBall();
 		UpdateKick(deltaSeconds);
+		Animate(deltaSeconds);
+	}
+
+	void PlayerComponent::Animate(float deltaSeconds)
+	{
+		MeshRenderer* renderer = GetOwner()->GetComponent<MeshRenderer>();
+		if (renderer == nullptr || !figure::Has(*renderer))
+		{
+			return;
+		}
+		// As a bot runs (BotComponent::Animate): a stride a step, longer from a jog to a sprint.
+		const float speed = std::sqrt(m_Velocity.x * m_Velocity.x + m_Velocity.y * m_Velocity.y);
+		const float run = std::clamp((speed - 250.f) / 350.f, 0.f, 1.f);
+		m_RunPhase = std::fmod(m_RunPhase + XM_2PI * speed * deltaSeconds / figure::GetStrideLength(run), XM_2PI);
+		const float wantedAmount = std::clamp(speed / 150.f, 0.f, 1.f);
+		m_RunAmount += (wantedAmount - m_RunAmount) * std::clamp(deltaSeconds * 10.f, 0.f, 1.f);
+
+		figure::Pose pose = figure::RunCycle(m_RunPhase, m_RunAmount, run);
+		pose.HeadYaw = m_ScanYawDegrees;
+		if (m_KickAnimTime >= 0.f)
+		{
+			m_KickAnimTime += deltaSeconds;
+			figure::AddKick(pose, m_KickAnimTime);
+			if (m_KickAnimTime > figure::kKickDuration)
+			{
+				m_KickAnimTime = -1.f;
+			}
+		}
+		figure::ViewOptions view;
+		view.HideHead = FirstPerson;
+		view.Back = FirstPerson ? BodyBack : 0.f;
+		figure::Apply(*renderer, pose, view);
 	}
 
 	// ---------------------------------------------------------------------------------------------
@@ -501,6 +535,7 @@ namespace ge
 			ball->Launch(velocity);
 		}
 		SoundEvents::Post(SoundEvent::Kick, ball->GetCenter(), speed / (KickSpeed * std::max(MaxPowerScale, 1.f)));
+		m_KickAnimTime = 0.f;	// his body plays the kick
 
 		if (OnKicked)
 		{

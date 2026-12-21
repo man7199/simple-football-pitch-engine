@@ -97,6 +97,8 @@ namespace ge
 		virtual bool IsMenuOpen() const { return false; }
 		/** First person: where the camera goes. False: no player (the camera flies as in the editor). */
 		virtual bool GetPlayerView(const Scene& /*scene*/, PlayerView& /*out*/) const { return false; }
+		/** Every frame in play: whether the camera is the player's eyes (first person) or the free camera. */
+		virtual void SetPlayerViewInUse(Scene& /*scene*/, bool /*firstPerson*/) {}
 		/**
 		 * After the scene has moved: the HUD and menus (ImGui), drawn for the camera as it is now.
 		 * inputAllowed: the keyboard is the game's (no text box has it). Returns true to stop playing.

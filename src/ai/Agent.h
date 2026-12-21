@@ -44,6 +44,7 @@ namespace ge::ai
 		Perception Senses;
 		std::mt19937 Random;
 		std::string DebugName;		// shown by the AI debugger
+		std::string DebugNote;		// the game's line for the AI debugger: what it is doing as one of its team
 
 	private:
 		const BehaviorTree* m_Tree = nullptr;

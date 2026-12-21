@@ -21,3 +21,6 @@ Saved/
 Export/
 # vcpkg packages (installed from vcpkg.json at build time)
 vcpkg_installed/
+# Language models for the ENDLESS AI director (large, downloaded)
+models/
+*.gguf

@@ -1119,27 +1119,27 @@
 					"ballsPerLevel": 10,
 					"numLevels": 5,
 					"numLives": 3,
-					"startLevel": 5,
+					"startLevel": 1,
 					"hideSceneBots": true,
 					"startInMenu": true,
 					"startOnCentreSpot": true,
-					"decisionTimeStart": 100.0,
-					"decisionTimeMid": 2.0,
-					"decisionTimeMin": 1.0,
+					"decisionTimeStart": 3.0,
+					"decisionTimeMid": 2.5,
+					"decisionTimeMin": 2.0,
 					"clockShrinkStartPass": 40,
 					"clockMidPass": 100,
 					"clockMinPass": 200,
-					"numTeammates": 2,
-					"numOpponents": 1,
-					"minPassDistance": 400.0,
-					"maxPassDistance": 1130.0,
+					"numTeammates": 6,
+					"numOpponents": 5,
+					"minPassDistance": 1480.0,
+					"maxPassDistance": 2160.0,
 					"spreadHalfAngle": 180.0,
 					"zoneLayout": true,
 					"zoneFrontAngle": 35.0,
 					"zoneMiddleAngle": 90.0,
 					"zoneBackAngle": 145.0,
 					"zoneHalfWidth": 15.0,
-					"minBotSpacing": 290.0,
+					"minBotSpacing": 800.0,
 					"tightMarkDistance": 200.0,
 					"looseMarkDistance": 750.0,
 					"friendlySpeed": 260.0,
@@ -1163,6 +1163,13 @@
 					"scanSpeed": 14.0,
 					"eyeHeight": 165.0,
 					"holdDistance": 60.0,
+					"playerBody": true,
+					"playerKitColor": [
+						0.012,
+						0.012,
+						0.015
+					],
+					"playerBodyBack": 15.0,
 					"endlessSpreadHalfAngle": 70.0,
 					"endlessZoneLayout": false,
 					"endlessMinZoneGap": 800.0,
@@ -1343,7 +1350,7 @@
 								"reactionMin": 0.0
 							},
 							{
-								"spawn": true,
+								"spawn": false,
 								"speedScale": 1.0,
 								"reactionScale": 1.0,
 								"reactionMin": 0.0
@@ -1355,7 +1362,7 @@
 								"reactionMin": 0.0
 							},
 							{
-								"spawn": true,
+								"spawn": false,
 								"speedScale": 1.0,
 								"reactionScale": 1.0,
 								"reactionMin": 0.0
@@ -1384,16 +1391,16 @@
 								"spawn": true,
 								"speedScale": 1.0,
 								"reactionScale": 1.0,
-								"reactionMin": 0.5
+								"reactionMin": 0.2
 							},
 							{
-								"spawn": true,
+								"spawn": false,
 								"speedScale": 1.0,
 								"reactionScale": 0.5,
 								"reactionMin": 0.0
 							},
 							{
-								"spawn": true,
+								"spawn": false,
 								"speedScale": 1.0,
 								"reactionScale": 1.0,
 								"reactionMin": 0.0
@@ -1416,13 +1423,14 @@
 							"respawnDelayMax": 8.0,
 							"giveUpDistance": 5000.0,
 							"reactionScale": 1.0
-						}
+						},
+						"laneBlockerDistance": 200.0
 					},
 					"sneak": {
 						"enabled": true,
 						"range": 1000.0,
 						"lookedAtAngle": 45.0,
-						"speedScale": 1.15,
+						"speedScale": 0.68,
 						"commitDistance": 200.0,
 						"pokeFrom": 140.0,
 						"pokeTime": 0.18,
@@ -1468,22 +1476,37 @@
 					},
 					"crossingRuns": {
 						"enabled": true,
-						"within": 4300.0,
+						"within": 1000.0,
 						"chance": 1.0,
 						"checkEvery": 1.0,
+						"runTime": 3.0,
 						"cooldown": 20.3,
 						"speedScale": 1.1,
-						"maxTime": 9.8
+						"passApart": 400.0
+					},
+					"endlessDirector": {
+						"enabled": true,
+						"levelsPerBatch": 10,
+						"maxChanges": 3,
+						"maxStepsPerChange": 2,
+						"useLlm": true,
+						"modelPath": "assets/models/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+						"threads": 2,
+						"timeoutSeconds": 30.0,
+						"maxTokens": 749
 					},
 					"enemyTeamRules": {
 						"fromLevel": 2,
 						"coverFreeMan": true,
-						"coverWithin": 1500.0,
-						"coverLean": 0.3,
+						"gapLean": 300.0,
+						"gapLeanFalloff": 2.0,
 						"oneAttackAtATime": true,
 						"swapMarks": true,
-						"swapGain": 300.0,
-						"swapEvery": 0.5
+						"swapGain": 500.0,
+						"swapEvery": 0.5,
+						"switchOnCross": true,
+						"switchWithin": 500.0,
+						"holdUntilWithin": 500.0
 					}
 				}
 			]

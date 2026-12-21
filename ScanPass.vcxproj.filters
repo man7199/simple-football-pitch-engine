@@ -72,6 +72,12 @@
     <ClCompile Include="src\game\SoundEvents.cpp">
       <Filter>src\game</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\EndlessDirector.cpp">
+      <Filter>src\game</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\LlmDirector.cpp">
+      <Filter>src\game</Filter>
+    </ClCompile>
     <ClCompile Include="src\game\TeamRules.cpp">
       <Filter>src\game</Filter>
     </ClCompile>
@@ -126,6 +132,12 @@
       <Filter>src\game</Filter>
     </ClInclude>
     <ClInclude Include="src\game\SoundEvents.h">
+      <Filter>src\game</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\EndlessDirector.h">
+      <Filter>src\game</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\LlmDirector.h">
       <Filter>src\game</Filter>
     </ClInclude>
     <ClInclude Include="src\game\TeamRules.h">

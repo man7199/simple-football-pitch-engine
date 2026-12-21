@@ -14,6 +14,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
 #include <string>
 
 namespace ge
@@ -138,6 +140,7 @@ namespace ge
 			ImGui::SetItemTooltip("The last level never ends.");
 			changed |= ImGui::SliderInt("Lives", &manager.NumLives, 1, 9);
 			changed |= ImGui::SliderInt("Start at level", &manager.StartLevel, 1, manager.NumLevels);
+			changed |= ImGui::SliderInt("Start at level(Endless)", &manager.EndlessStartLevel, 1, manager.NumLevels);
 			ImGui::SetItemTooltip("For testing the later levels. 1 is the real start.");
 			changed |= ImGui::Checkbox("Start in the main menu", &manager.StartInMenu);
 			changed |= ImGui::Checkbox("START GAME / ENDLESS start on the centre spot", &manager.StartOnCentreSpot);
@@ -301,6 +304,13 @@ namespace ge
 				changed |= ImGui::SliderFloat("Scan speed", &manager.ScanSpeed, 1.f, 30.f);
 				changed |= ImGui::DragFloat("Eye height (cm)", &manager.EyeHeight, 1.f, 50.f, 250.f, "%.0f");
 				changed |= ImGui::DragFloat("Ball distance (cm)", &manager.HoldDistance, 1.f, 20.f, 200.f, "%.0f");
+				changed |= ImGui::Checkbox("Player body", &manager.PlayerBody);
+				ImGui::SetItemTooltip("A body for the player, only to be seen: the team-mates' figure (or player model) in his own kit.\nIn first person without its head, so looking down shows the legs; with the free camera all of him.\nFrom the next Play.");
+				ImGui::BeginDisabled(!manager.PlayerBody);
+				changed |= ImGui::ColorEdit3("Player kit", &manager.PlayerKitColor.x);
+				changed |= ImGui::DragFloat("Body behind the eyes (cm)", &manager.PlayerBodyBack, 0.5f, 0.f, 60.f, "%.0f");
+				ImGui::SetItemTooltip("In first person: more shows more of the legs and feet when looking down.");
+				ImGui::EndDisabled();
 				ImGui::TreePop();
 			}
 
@@ -431,6 +441,11 @@ namespace ge
 							changed |= ImGui::DragFloat("Judges space (cm ahead)", &f4.LookAhead, 10.f, 50.f, 3000.f, "%.0f");
 							changed |= ImGui::DragFloat("New direction every (s)", &f4.Repick, 0.01f, 0.1f, 10.f, "%.2f");
 							ImGui::EndDisabled();
+						}
+						if (opponent && type == (int)football::EnemyType::LaneBlocker)
+						{
+							changed |= ImGui::DragFloat("Blocks from his man (cm)", &ai.LaneBlockerDistance, 5.f, 0.f, 3000.f, ai.LaneBlockerDistance > 0.f ? "%.0f" : "the layout's");
+							ImGui::SetItemTooltip("How far in front of his man he stands on the lane (towards the passer). Small: right on\nhis man; large: out towards the middle. 0: the layout's (2 m, or 7.5 m when he is the\nlayout's one loose marker). Marking the team-mate with the ball, he stands aside as always.");
 						}
 						if (opponent && type == (int)football::EnemyType::Sneak)
 						{
@@ -651,19 +666,27 @@ namespace ge
 			{
 				football::TeamRulesSettings& t = ai.TeamRules;
 				ImGui::TextDisabled("The opponents as a team: decided once a frame before they think, handed out as orders.");
-				ImGui::TextDisabled("AI debugger (an opponent): Covering, MarkSpot; the tree's \"Cover the free man\" branch.");
+				ImGui::TextDisabled("AI debugger (an opponent): Covering, MarkSpot; the tree's \"Cover a gap (team)\" branch.");
 				changed |= ImGui::SliderInt("From level", &t.FromLevel, 1, 5);
 				ImGui::SetItemTooltip("The first level the opponents play as a team (ENDLESS always does).");
-				changed |= ImGui::Checkbox("Cover the free man", &t.CoverFreeMan);
-				ImGui::SetItemTooltip("When a marker leaves his man to sneak up or tackle, the nearest other marker stands\nbetween his own man and the free one until the marker is back.");
+				changed |= ImGui::Checkbox("Cover the gaps", &t.CoverFreeMan);
+				ImGui::SetItemTooltip("While one opponent is away sneaking up or tackling, all the others cover as a team: the\nteam-mates round the player, taken in order round him (the widest gap left out), have one gap\nbetween each two neighbours, one per opponent left. Each stands in the middle of one, leaned\naway from the team-mate straight behind the player's view (the pass he is least likely to\nplay): the gaps either side of him lean away from him, and so on round.");
 				ImGui::BeginDisabled(!t.CoverFreeMan);
-				changed |= ImGui::DragFloat("Covers from within (cm)", &t.CoverWithin, 10.f, 0.f, 5000.f, "%.0f");
-				ImGui::SetItemTooltip("A marker further than this from the gap (halfway between the two men) does not go.");
-				changed |= ImGui::SliderFloat("Leans to the shorter pass", &t.CoverLean, 0.f, 1.f, "%.2f");
-				ImGui::SetItemTooltip("0: exactly halfway between the two lanes. More: closer to the man nearer the passer.");
+				changed |= ImGui::DragFloat("Lean off the middle (cm)", &t.GapLean, 5.f, 0.f, 2000.f, "%.0f");
+				ImGui::SetItemTooltip("How far from the middle of his gap, towards the team-mate away from the one behind the\nplayer (at most to 1 m from that team-mate).");
+				changed |= ImGui::SliderFloat("Lean, each gap further", &t.GapLeanFalloff, 0.f, 2.f, "x%.2f");
+				ImGui::SetItemTooltip("x this per gap further from the team-mate behind the player. 1: every gap leans the same;\nless: the far gaps nearer their middle; more: the far gaps lean further.");
 				ImGui::EndDisabled();
 				changed |= ImGui::Checkbox("One attack at a time", &t.OneAttackAtATime);
 				ImGui::SetItemTooltip("At most one opponent sneaks up or tackles at once; the rest keep their marks.\nOne who starts in the same moment as another stands down (his crouch becomes a fake).");
+				changed |= ImGui::Checkbox("Switch when their men cross", &t.SwitchOnCross);
+				ImGui::SetItemTooltip("Two markers close together whose men are on a crossing run with each other swap men\n(once for that run). Then both stand their ground until the new man comes near, instead of\nfollowing their own man through the crossing.");
+				ImGui::BeginDisabled(!t.SwitchOnCross);
+				changed |= ImGui::DragFloat("Switch when the markers are within (cm)", &t.SwitchWithin, 5.f, 10.f, 5000.f, "%.0f");
+				ImGui::SetItemTooltip("The distance between the two markers.");
+				changed |= ImGui::DragFloat("Hold until the new man is within (cm)", &t.HoldUntilWithin, 5.f, 10.f, 3000.f, "%.0f");
+				ImGui::SetItemTooltip("Of where the marker stands. Then he marks him as usual (also when the crossing run ends).");
+				ImGui::EndDisabled();
 				changed |= ImGui::Checkbox("Swap marks", &t.SwapMarks);
 				ImGui::SetItemTooltip("Two markers whose men have crossed hand them over instead of running across each other.");
 				ImGui::BeginDisabled(!t.SwapMarks);
@@ -716,10 +739,130 @@ namespace ge
 				ImGui::TreePop();
 			}
 
+			if (ImGui::TreeNode("Endless AI director"))
+			{
+				football::EndlessDirectorSettings& d = ai.Director;
+				ImGui::TextDisabled("ENDLESS: every few levels, the opponents made harder where the player is weakest.");
+				ImGui::TextDisabled("Only ever harder, a little at a time; for the run only (a new run puts it all back).");
+				changed |= ImGui::Checkbox("Director on", &d.Enabled);
+				ImGui::BeginDisabled(!d.Enabled);
+				changed |= ImGui::DragInt("Levels per decision", &d.LevelsPerBatch, 0.2f, 1, 100);
+				ImGui::SetItemTooltip("A level: the ball comes to the player, he decides, it ends (completed, intercepted, too slow,\ntackled...). After this many the record goes to the AI; its answer is applied when the next\nlevel starts, and the record starts again from there.");
+				changed |= ImGui::SliderInt("Knobs per decision, at most", &d.MaxChanges, 0, 5);
+				changed |= ImGui::SliderInt("Steps per knob, at most", &d.MaxStepsPerChange, 1, 5);
+				ImGui::SetItemTooltip("Each knob's step is in the table below (e.g. opponents' speed: 10 cm/s). None ever goes\npast its limit. From 30%% of levels lost only one step of one knob; from 50%% nothing.");
+				changed |= ImGui::Checkbox("Ask the local AI model", &d.UseLlm);
+				ImGui::SetItemTooltip("A GGUF model run by llama.cpp on the CPU, in the background. Off, no model file, the\nmodel failing or too slow: the built-in rules decide (the same table).");
+				ImGui::BeginDisabled(!d.UseLlm);
+				char path[260];
+				std::snprintf(path, sizeof(path), "%s", d.ModelPath.c_str());
+				if (ImGui::InputText("Model file", path, sizeof(path)))
+				{
+					d.ModelPath = path;
+					changed = true;
+				}
+				ImGui::SetItemTooltip("From the project folder, e.g. models/qwen2.5-1.5b-instruct-q4_k_m.gguf");
+				std::error_code error;
+				const bool found = std::filesystem::exists(d.ModelPath, error);
+				if (!football::LlmDirector::IsCompiledIn())
+				{
+					ImGui::TextColored(ImVec4(1.f, 0.75f, 0.3f, 1.f), "Built without llama.cpp (llama-cpp in vcpkg.json): the rules decide.");
+				}
+				else if (!found)
+				{
+					ImGui::TextColored(ImVec4(1.f, 0.75f, 0.3f, 1.f), "No file there: the rules decide.");
+				}
+				changed |= ImGui::SliderInt("CPU threads", &d.Threads, 1, 16);
+				changed |= ImGui::DragFloat("Give up after (s)", &d.TimeoutSeconds, 0.5f, 1.f, 300.f, "%.0f");
+				changed |= ImGui::DragInt("Answer at most (tokens)", &d.MaxTokens, 1.f, 32, 1000);
+				ImGui::EndDisabled();
+				ImGui::EndDisabled();
+
+				if (game != nullptr)
+				{
+					football::EndlessDirector& director = game->GetDirector();
+					const char* phases[] = { "recording", "waiting for the AI", "decided: applied when the next level starts" };
+					ImGui::SeparatorText("This run");
+					ImGui::Text("%s; levels recorded %d / %d; decisions %d", phases[(int)director.GetPhase()], director.GetLevelsRecorded(),
+						std::max(d.LevelsPerBatch, 1), director.GetBatches());
+					ImGui::BeginDisabled(!playing || director.GetLevelsRecorded() == 0 || director.GetPhase() != football::EndlessDirector::Phase::Recording);
+					if (ImGui::Button("Decide now"))
+					{
+						director.DecideNow(ai, *game);
+					}
+					ImGui::EndDisabled();
+					ImGui::SetItemTooltip("With the levels recorded so far (ENDLESS, playing).");
+					if (!director.GetLastSummary().empty() && ImGui::TreeNode("Last record"))
+					{
+						ImGui::TextWrapped("%s", director.GetLastSummary().c_str());
+						ImGui::TreePop();
+					}
+					const football::DirectorDecision& last = director.GetLastDecision();
+					if (!last.Source.empty())
+					{
+						ImGui::Text("Last decision (%s):", last.Source.c_str());
+						ImGui::TextWrapped("%s", last.Reason.empty() ? "-" : last.Reason.c_str());
+						for (const football::DirectorChange& change : last.Changes)
+						{
+							ImGui::BulletText("%s: %d step(s)", football::GetKnob(change.Knob).Label, change.Steps);
+						}
+					}
+					if (!director.GetLastAnswer().empty() && ImGui::TreeNode("The AI's answer"))
+					{
+						ImGui::TextWrapped("%s", director.GetLastAnswer().c_str());
+						ImGui::TreePop();
+					}
+					if (ImGui::TreeNode("Knobs"))
+					{
+						if (ImGui::BeginTable("##knobs", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
+						{
+							ImGui::TableSetupColumn("Knob");
+							ImGui::TableSetupColumn("Now");
+							ImGui::TableSetupColumn("Step / limit");
+							ImGui::TableSetupColumn("Steps this run");
+							ImGui::TableHeadersRow();
+							for (int knob = 0; knob < football::GetKnobCount(); ++knob)
+							{
+								const football::KnobInfo& info = football::GetKnob(knob);
+								ImGui::TableNextRow();
+								ImGui::TableNextColumn();
+								ImGui::TextUnformatted(info.Label);
+								ImGui::SetItemTooltip("%s.\nUsed when %s.", info.Effect, info.UseWhen);
+								ImGui::TableNextColumn();
+								if (football::EndlessDirector::CanTurn(knob, ai, *game) || director.GetStepsTaken(knob) > 0)
+								{
+									ImGui::Text("%g", football::EndlessDirector::GetKnobValue(knob, ai, *game));
+								}
+								else
+								{
+									ImGui::TextDisabled("off / at limit");
+								}
+								ImGui::TableNextColumn();
+								ImGui::Text("%s%g / %g", info.Lower ? "-" : "+", info.Step, info.Limit);
+								ImGui::TableNextColumn();
+								ImGui::Text("%d", director.GetStepsTaken(knob));
+							}
+							ImGui::EndTable();
+						}
+						ImGui::TreePop();
+					}
+					if (!director.GetHistory().empty() && ImGui::TreeNode("History"))
+					{
+						for (const football::DirectorHistoryEntry& entry : director.GetHistory())
+						{
+							ImGui::BulletText("#%d %s: %g -> %g (%d step%s, %s)", entry.Batch, entry.Knob.c_str(), entry.From, entry.To, entry.Steps,
+								entry.Steps == 1 ? "" : "s", entry.Source.c_str());
+						}
+						ImGui::TreePop();
+					}
+				}
+				ImGui::TreePop();
+			}
+
 			if (ImGui::TreeNode("Team-mates: crossing runs"))
 			{
 				football::CrossSettings& x = ai.Cross;
-				ImGui::TextDisabled("Two team-mates close together swap places, both running through the point between them.");
+				ImGui::TextDisabled("Two team-mates close together run towards each other and keep going: they cross.");
 				ImGui::TextDisabled("Their markers then sort out who takes whom (Enemy team rules > Swap marks).");
 				ImGui::TextDisabled("AI debugger (a team-mate): Crossing; the tree's \"Cross with a team-mate\" branch.");
 				changed |= ImGui::Checkbox("Team-mates make crossing runs", &x.Enabled);
@@ -730,10 +873,12 @@ namespace ge
 				changed |= ImGui::SliderFloat("Chance", &x.Chance, 0.f, 1.f, "%.2f");
 				ImGui::SetItemTooltip("Each check, for each pair close enough.");
 				changed |= ImGui::DragFloat("Check every (s)", &x.CheckEvery, 0.05f, 0.05f, 30.f, "%.2f");
+				changed |= ImGui::DragFloat("A crossing run lasts (s)", &x.RunTime, 0.05f, 0.2f, 30.f, "%.2f");
+				ImGui::SetItemTooltip("Each sets off towards the other and keeps going that way, through and past him, this long.\nThen they go back to their play.");
 				changed |= ImGui::DragFloat("Before crossing again (s)", &x.Cooldown, 0.1f, 0.f, 60.f, "%.1f");
+				ImGui::SetItemTooltip("After a run ends, this long before either can be paired again.");
 				changed |= ImGui::SliderFloat("Speed", &x.SpeedScale, 0.5f, 2.5f, "x%.2f");
 				ImGui::SetItemTooltip("Of the team's speed.");
-				changed |= ImGui::DragFloat("A crossing run ends after (s)", &x.MaxTime, 0.05f, 0.2f, 10.f, "%.2f");
 				changed |= ImGui::DragFloat("Pass apart (cm)", &x.PassApart, 5.f, 0.f, 1000.f, "%.0f");
 				ImGui::SetItemTooltip("Between their two lines: each keeps to his right, so they pass shoulder to shoulder.\n0: straight at each other (they meet head-on in the middle and push).");
 				ImGui::EndDisabled();

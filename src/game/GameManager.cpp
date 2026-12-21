@@ -10,6 +10,7 @@
 #include "game/BallComponent.h"
 #include "game/BotComponent.h"
 #include "game/DeadZoneComponent.h"
+#include "game/Figure.h"
 #include "game/PlayerComponent.h"
 #include "game/Prefabs.h"
 #include "render/MeshRenderer.h"
@@ -72,6 +73,7 @@ namespace ge
 		NumLevels = std::clamp(NumLevels, 1, 5);
 		NumLives = std::clamp(NumLives, 1, 9);
 		StartLevel = std::clamp(StartLevel, 1, NumLevels);
+		EndlessStartLevel = std::clamp(EndlessStartLevel, 1, NumLevels);
 		NumTeammates = std::clamp(NumTeammates, 1, 11);
 		PlayerModelHeight = std::clamp(PlayerModelHeight, 0.f, 400.f);
 		PlayerModelTurn = WrapDegrees(PlayerModelTurn);
@@ -276,6 +278,10 @@ namespace ge
 
 	void GameManagerComponent::ShowResult(DrillMessage message, const XMFLOAT3& color, int livesLeftToShow)
 	{
+		if (m_Endless && m_RoundOpen && message != DrillMessage::None && message != DrillMessage::Go)
+		{
+			CloseRound(message);
+		}
 		m_Hud.ResultMessage = message;
 		m_Hud.ResultLivesLeft = livesLeftToShow;
 		m_Hud.ResultColor = color;
@@ -336,7 +342,33 @@ namespace ge
 		player.EyeHeight = EyeHeight;
 		player.PlaceAt({ ball.x - HoldDistance, ball.y });
 		player.SetView(0.f, XMConvertToRadians(-12.f));
+		player.BodyBack = PlayerBodyBack;
 		player.OnBeginPlay();	// spawned during BeginPlay, so it does not get the call from the scene
+
+		// His body, only to be seen: the team-mates' figure (their template's parts, or the player model
+		// they wear), in his own kit. Not saved: the player exists only while playing.
+		const GameObject* mate = PlayerBody ? scene.Find(FriendlyBotTemplate) : nullptr;
+		const MeshRenderer* mateBody = mate != nullptr ? mate->GetComponent<MeshRenderer>() : nullptr;
+		if (mateBody != nullptr && figure::Has(*mateBody))
+		{
+			MeshRenderer& body = object.AddComponent<MeshRenderer>();
+			body.Parts = mateBody->Parts;
+			body.Shadow = mateBody->Shadow;
+			body.Visible = true;
+			for (MeshPart& part : body.Parts)
+			{
+				if (part.Name == prefab::kShirtPart || part.Name == prefab::kShortsPart || part.Name == "SleeveL" || part.Name == "SleeveR"
+					|| part.Name == "SockL" || part.Name == "SockR")
+				{
+					part.Color = PlayerKitColor;
+				}
+				else if (part.Name == "BootL" || part.Name == "BootR")
+				{
+					part.Color = { PlayerKitColor.x * 0.6f, PlayerKitColor.y * 0.6f, PlayerKitColor.z * 0.6f };
+				}
+				part.Hidden = false;
+			}
+		}
 
 		// Kicks are reported straight away. The manager is looked up by id each time rather than
 		// captured as a pointer, so a stale player can never call into a deleted manager.
@@ -439,6 +471,8 @@ namespace ge
 	void GameManagerComponent::OnEndPlay()
 	{
 		// The copies were made in play mode; the editor puts the scene back as it was.
+		m_Director.Reset(FindAiManager(), *this);
+		m_RoundOpen = false;
 		m_StandRows.clear();
 		m_StandsBuilt = false;
 		m_EndlessStandsShown = false;
@@ -493,8 +527,14 @@ namespace ge
 		{
 			return;
 		}
+		// A new run (ENDLESS or not): the director's changes undone, its record cleared.
+		m_Director.Reset(FindAiManager(), *this);
+		m_RoundOpen = false;
 		// StartLevel is an engine addition for testing the later levels; 1 is the real start.
 		m_PassesPlayed = (std::clamp(StartLevel, 1, NumLevels) - 1) * BallsPerLevel;
+		if (m_Endless) {
+			m_PassesPlayed = (std::clamp(EndlessStartLevel, 1, NumLevels) - 1) * BallsPerLevel;
+		}
 		m_PassesCompleted = 0;
 		m_LivesLeft = std::max(NumLives, 1);
 		m_HolderFriend = -1;
@@ -611,6 +651,8 @@ namespace ge
 		{
 			return;
 		}
+		m_Director.Reset(FindAiManager(), *this);
+		m_RoundOpen = false;
 		StopBall();
 		PutBotsAway();
 		m_HolderFriend = -1;
@@ -715,13 +757,26 @@ namespace ge
 		m_DecisionTimeTotal = GetDecisionTime();
 		m_DecisionTimeLeft = m_DecisionTimeTotal;
 		SetState(State::PlayerHasBall);
+		if (m_Endless)
+		{
+			// A level starts: the director's staged changes go in now; then this level's record.
+			if (AiManagerComponent* ai = FindAiManager())
+			{
+				m_Director.OnLevelStart(*ai, *this);
+			}
+			OpenRound();
+		}
 	}
 
-	void GameManagerComponent::HandlePlayerKick(float /*powerScale*/)
+	void GameManagerComponent::HandlePlayerKick(float powerScale)
 	{
 		// A first-time pass while the ball is still arriving counts just like one from a standing ball.
 		if (m_State == State::PlayerHasBall || m_State == State::Returning)
 		{
+			if (m_Endless)
+			{
+				RecordKick(powerScale);
+			}
 			BeginPass();
 		}
 	}
@@ -801,6 +856,11 @@ namespace ge
 		if (m_Endless)
 		{
 			UpdateEndless(deltaSeconds);
+			TrackRound(deltaSeconds);
+			if (AiManagerComponent* ai = FindAiManager())
+			{
+				m_Director.Update(*ai, *this);
+			}
 		}
 		UpdateChaser();
 		if (GetAi().SolidBots)
@@ -2142,6 +2202,12 @@ namespace ge
 				break;
 			case EnemyType::LaneBlocker:
 				enemy.MarkSide = loose ? enemy.MarkSide : RandomRange(-20.f, 20.f);
+				if (GetAi().LaneBlockerDistance > 0.f)
+				{
+					// Set by hand (AI Manager > Characters > E2): never the loose one.
+					enemy.MarkDistance = GetAi().LaneBlockerDistance;
+					enemy.MarkSide = RandomRange(-20.f, 20.f);
+				}
 				break;
 			case EnemyType::Shadow:
 				// Behind his man, out of the lane (and nearly out of sight behind him).
@@ -2153,6 +2219,7 @@ namespace ge
 			}
 
 			// Whoever marks the team-mate with the ball stands off to one side, so the pass back has a clear path.
+			enemy.MarksPassBack = enemy.MarkedFriend == keepFriend;
 			if (enemy.MarkedFriend == keepFriend)
 			{
 				enemy.MarkDistance = TightMarkDistance;
@@ -2344,6 +2411,7 @@ namespace ge
 		{
 			slot.CoverFriend = -1;
 			slot.StandDown = false;
+			slot.Hold = false;
 			slot.HeardFriend = -1;
 			slot.HeardTime = -1.0e9;
 		}
@@ -2410,6 +2478,7 @@ namespace ge
 			{
 				slot.CoverFriend = -1;
 				slot.StandDown = false;
+				slot.Hold = false;
 			}
 			return;
 		}
@@ -2419,10 +2488,16 @@ namespace ge
 		input.Moving = IsMovingLevel() || m_Endless;
 		input.Time = m_Time;
 		input.Player = GetPlayerGround();
+		if (const PlayerComponent* player = GetPlayer())
+		{
+			const float view = player->GetYaw() + player->GetScanYaw();
+			input.PlayerLook = { std::cos(view), std::sin(view) };
+		}
 		for (const BotSlot& slot : m_Friends)
 		{
 			input.Friends.push_back(GetGroundOf(slot));
 			input.FriendActive.push_back(slot.Active && GetBot(slot) != nullptr);
+			input.FriendCrossWith.push_back(slot.CrossWith);
 		}
 		// The opponents (not the ENDLESS chaser: a role of his own). Last frame's attacks, as the
 		// sneak and tackle updates saw them.
@@ -2448,6 +2523,9 @@ namespace ge
 			BotSlot& slot = m_Enemies[i];
 			slot.MarkedFriend = members[i].MarkedFriend;
 			slot.CoverFriend = members[i].CoverFriend;
+			slot.CoverSpot = members[i].CoverSpot;
+			slot.Hold = members[i].Hold;
+			slot.HoldSpot = members[i].HoldSpot;
 			slot.StandDown = members[i].StandDown;
 		}
 	}
@@ -2533,16 +2611,10 @@ namespace ge
 		using namespace football;
 		const CrossSettings& cross = GetAi().Cross;
 		const bool allowed = cross.Enabled && m_State == State::PlayerHasBall && (IsMovingLevel() || m_Endless);
-		// Runs end there, after max time, or when crossing is no longer on.
+		// A run lasts RunTime (or until crossing is no longer on); Cooldown after it, he may cross again.
 		for (BotSlot& slot : m_Friends)
 		{
-			if (slot.CrossWith < 0)
-			{
-				continue;
-			}
-			const XMFLOAT2 at = GetGroundOf(slot);
-			if (!allowed || !slot.Active || GetBot(slot) == nullptr || std::hypot(slot.CrossTarget.x - at.x, slot.CrossTarget.y - at.y) < 60.f
-				|| (double)m_Time - slot.CrossStart > (double)cross.MaxTime)
+			if (slot.CrossWith >= 0 && (!allowed || !slot.Active || GetBot(slot) == nullptr || (double)m_Time - slot.CrossStart >= (double)cross.RunTime))
 			{
 				slot.CrossWith = -1;
 				slot.CrossReadyAt = m_Time + cross.Cooldown;
@@ -2560,7 +2632,7 @@ namespace ge
 			return slot.Active && GetBot(slot) != nullptr && slot.CrossWith < 0 && (double)m_Time >= slot.CrossReadyAt
 				&& index != m_HolderFriend && (type == FriendType::Plain || type == FriendType::Shield || type == FriendType::Darts);
 		};
-		std::uniform_real_distribution<float> unit(0.f, 1.f);
+		std::uniform_real_distribution<float> chance(0.f, 1.f);
 		for (int i = 0; i < (int)m_Friends.size(); ++i)
 		{
 			for (int j = i + 1; j < (int)m_Friends.size() && canCross(i); ++j)
@@ -2574,24 +2646,180 @@ namespace ge
 				const XMFLOAT2 pa = GetGroundOf(a);
 				const XMFLOAT2 pb = GetGroundOf(b);
 				const float distance = std::hypot(pb.x - pa.x, pb.y - pa.y);
-				if (distance > cross.Within || distance < 100.f || unit(m_TeamPlayRandom) >= cross.Chance)
+				if (distance > cross.Within || distance < 100.f || chance(m_TeamPlayRandom) >= cross.Chance)
 				{
 					continue;
 				}
-				// Each to where the other is, through the point between them, each keeping to his right of the
-				// line so they pass shoulder to shoulder (aimed straight at each other they met head-on in
-				// the middle and pushed against each other until the run timed out). They keep each other's area.
+				// Each sets off towards the other, aimed PassApart to the right of him so they pass shoulder to
+				// shoulder (straight at each other they met head-on and pushed), and keeps going that way
+				// for RunTime. They take each other's area.
 				const XMFLOAT2 along = { (pb.x - pa.x) / distance, (pb.y - pa.y) / distance };
 				const XMFLOAT2 right = { along.y, -along.x };	// a's right; b's is the other way
-				const float offset = std::min(cross.PassApart, distance * 0.5f);	// PassApart between them at the middle
+				const float offset = std::min(cross.PassApart, distance * 0.5f);
+				auto unit = [](float x, float y) { const float l = std::max(std::hypot(x, y), 0.001f); return XMFLOAT2{ x / l, y / l }; };
 				a.CrossWith = j;
 				b.CrossWith = i;
-				a.CrossTarget = { pb.x + right.x * offset, pb.y + right.y * offset };
-				b.CrossTarget = { pa.x - right.x * offset, pa.y - right.y * offset };
+				a.CrossDirection = unit(pb.x + right.x * offset - pa.x, pb.y + right.y * offset - pa.y);
+				b.CrossDirection = unit(pa.x - right.x * offset - pb.x, pa.y - right.y * offset - pb.y);
 				a.CrossStart = b.CrossStart = m_Time;
 				std::swap(a.Home, b.Home);
 				++m_CrossRuns;
 			}
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// ENDLESS AI director: the player's record
+	// ---------------------------------------------------------------------------------------------
+
+	void GameManagerComponent::OpenRound()
+	{
+		m_Round = football::RoundRecord();
+		m_Round.DecisionAllowed = m_DecisionTimeTotal;
+		m_RoundOpen = true;
+		m_RoundStart = m_Time;
+		m_RoundViewBins = 0;
+		m_RoundViews.clear();
+	}
+
+	void GameManagerComponent::TrackRound(float deltaSeconds)
+	{
+		const PlayerComponent* player = GetPlayer();
+		if (!m_RoundOpen || m_Round.Kicked || m_State != State::PlayerHasBall || player == nullptr)
+		{
+			return;
+		}
+		const float view = player->GetYaw() + player->GetScanYaw();
+		float around = std::fmod(view, XM_2PI);
+		if (around < 0.f)
+		{
+			around += XM_2PI;
+		}
+		m_RoundViewBins |= 1ull << (uint64_t)std::clamp((int)(around / XM_2PI * 36.f), 0, 35);
+		// Behind him: more than 120 degrees off the way the run goes.
+		if (std::cos(view) * m_RunDirection.x + std::sin(view) * m_RunDirection.y < -0.5f)
+		{
+			m_Round.LookedBehind = true;
+		}
+		m_RoundViews.push_back({ deltaSeconds, view });
+	}
+
+	void GameManagerComponent::RecordKick(float powerScale)
+	{
+		const PlayerComponent* player = GetPlayer();
+		if (player == nullptr)
+		{
+			return;
+		}
+		if (!m_RoundOpen)
+		{
+			// A first-time pass, before the ball was his: a level of its own, with no decision to speak of.
+			if (AiManagerComponent* ai = FindAiManager())
+			{
+				m_Director.OnLevelStart(*ai, *this);
+			}
+			OpenRound();
+		}
+		m_Round.Kicked = true;
+		m_Round.DecisionTime = m_Time - m_RoundStart;
+		m_Round.Power = std::clamp((powerScale - 1.f) / std::max(player->MaxPowerScale - 1.f, 0.001f), 0.f, 1.f);
+		int sectors = 0;
+		for (int i = 0; i < 36; ++i)
+		{
+			sectors += (m_RoundViewBins >> i) & 1ull ? 1 : 0;
+		}
+		m_Round.ScanCoverage = (float)sectors / 36.f;
+
+		// Which team-mate it went to: the nearest in direction, within 25 degrees of the kick.
+		const XMFLOAT2 at = GetPlayerGround();
+		const XMFLOAT3 velocity = GetBallVelocity();
+		XMFLOAT2 kick = { velocity.x, velocity.y };
+		float length = std::hypot(kick.x, kick.y);
+		if (length < 1.f)
+		{
+			const float view = player->GetYaw() + player->GetScanYaw();
+			kick = { std::cos(view), std::sin(view) };
+			length = 1.f;
+		}
+		kick = { kick.x / length, kick.y / length };
+		int receiver = -1;
+		float best = std::cos(XMConvertToRadians(25.f));
+		for (int i = 0; i < (int)m_Friends.size(); ++i)
+		{
+			const BotSlot& slot = m_Friends[(size_t)i];
+			if (!slot.Active || GetBot(slot) == nullptr)
+			{
+				continue;
+			}
+			const XMFLOAT2 where = GetGroundOf(slot);
+			const float distance = std::hypot(where.x - at.x, where.y - at.y);
+			const float along = distance > 1.f ? ((where.x - at.x) * kick.x + (where.y - at.y) * kick.y) / distance : -1.f;
+			if (along > best)
+			{
+				best = along;
+				receiver = i;
+			}
+		}
+		const float side = m_RunDirection.x * kick.y - m_RunDirection.y * kick.x;
+		m_Round.Side = side > 0.17f ? -1 : (side < -0.17f ? 1 : 0);	// counter-clockwise of the run: his left
+		m_Round.Backward = m_RunDirection.x * kick.x + m_RunDirection.y * kick.y < 0.f;
+		if (receiver < 0)
+		{
+			return;
+		}
+		const BotSlot& slot = m_Friends[(size_t)receiver];
+		const XMFLOAT2 where = GetGroundOf(slot);
+		m_Round.HasReceiver = true;
+		m_Round.PassDistance = std::hypot(where.x - at.x, where.y - at.y);
+		m_Round.ReceiverCrossing = slot.CrossWith >= 0;
+		// How long his view was on the receiver while he held the ball.
+		const float toReceiver = std::atan2(where.y - at.y, where.x - at.x);
+		float total = 0.f;
+		float on = 0.f;
+		for (const XMFLOAT2& sample : m_RoundViews)
+		{
+			total += sample.x;
+			on += std::fabs(WrapDegrees(XMConvertToDegrees(sample.y - toReceiver))) < 15.f ? sample.x : 0.f;
+		}
+		m_Round.LookAtReceiver = total > 0.f ? on / total : 0.f;
+		// His marker (the nearest opponent marking him): looking at him, or not (none: free).
+		const football::AiProfile& profile = GetAiProfile();
+		bool watched = false;
+		float nearest = 1.0e30f;
+		for (const football::BotFacts& enemy : m_AiWorld.Enemies)
+		{
+			if (!enemy.Active || enemy.MarkedFriend != receiver)
+			{
+				continue;
+			}
+			const float distance = std::hypot(where.x - enemy.Position.x, where.y - enemy.Position.y);
+			if (distance < nearest)
+			{
+				nearest = distance;
+				const float toHim = XMConvertToDegrees(std::atan2(where.y - enemy.Position.y, where.x - enemy.Position.x));
+				watched = distance <= profile.VisionRange && std::fabs(WrapDegrees(enemy.LookYaw - toHim)) <= profile.VisionHalfAngle;
+			}
+		}
+		m_Round.ReceiverMarkerAway = !watched;
+	}
+
+	void GameManagerComponent::CloseRound(DrillMessage outcome)
+	{
+		m_RoundOpen = false;
+		if (!m_Round.Kicked)
+		{
+			m_Round.DecisionTime = m_Time - m_RoundStart;
+			int sectors = 0;
+			for (int i = 0; i < 36; ++i)
+			{
+				sectors += (m_RoundViewBins >> i) & 1ull ? 1 : 0;
+			}
+			m_Round.ScanCoverage = (float)sectors / 36.f;
+		}
+		m_Round.Outcome = (uint8_t)outcome;
+		if (AiManagerComponent* ai = FindAiManager())
+		{
+			m_Director.AddRound(m_Round, *ai, *this);
 		}
 	}
 
@@ -2620,6 +2848,7 @@ namespace ge
 		world.Ball = GetBallLocation();
 		world.BallVelocity = GetBallVelocity();
 		world.Player = GetPlayerGround();
+		world.PlayerCharging = GetPlayer() != nullptr && GetPlayer()->IsCharging();
 		world.HolderFriend = m_HolderFriend;
 		world.HolderEnemy = m_HolderEnemy;
 		world.LastPasserFriend = m_LastPasserFriend;
@@ -2659,6 +2888,10 @@ namespace ge
 			world.ZonePlane = zone->GetPlaneDistance();
 			world.MinZoneGap = EndlessMinZoneGap;
 		}
+		if (world.Endless) 
+		{
+			world.Level = 5;
+		}
 		XMFLOAT2 corridorSide = { 0.f, 1.f };
 		float corridorCentre = 0.f;
 		float corridorHalfWidth = 0.f;
@@ -2684,16 +2917,24 @@ namespace ge
 				facts.Home = slot.Home;
 				facts.MarkedFriend = slot.MarkedFriend;
 				facts.MarkDistance = slot.MarkDistance;
+				// E2's distance set by hand applies at once (not only from the next layout).
+				if (&slots == &m_Enemies && (EnemyType)slot.Type == EnemyType::LaneBlocker && ai.LaneBlockerDistance > 0.f && !slot.MarksPassBack)
+				{
+					facts.MarkDistance = ai.LaneBlockerDistance;
+				}
 				facts.MarkSide = slot.MarkSide;
 				facts.Type = slot.Type;
 				facts.CoverFriend = slot.CoverFriend;
+				facts.CoverSpot = slot.CoverSpot;
+				facts.Hold = slot.Hold;
+				facts.HoldSpot = slot.HoldSpot;
 				facts.StandDown = slot.StandDown;
 				facts.HeardFriend = slot.HeardFriend;
 				facts.HeardTime = slot.HeardTime;
 				facts.HeardPosition = slot.HeardPosition;
 				facts.HeardVelocity = slot.HeardVelocity;
 				facts.CrossWith = slot.CrossWith;
-				facts.CrossTarget = slot.CrossTarget;
+				facts.CrossDirection = slot.CrossDirection;
 				if (!facts.Active)
 				{
 					continue;
@@ -2812,6 +3053,7 @@ namespace ge
 				senses.VisionRange = profile.VisionRange;	// everyone sees as far (the level's setting)
 				agent.Senses.Update(*world.History, now, bot.GetEyePosition(), bot.GetLookYaw(), bot.GetOwner()->GetId());
 				agent.Think(&world, deltaSeconds, now);
+				football::NoteForDebugger(agent, world, now, thinkers[i].Opponent);
 			}
 		};
 		const auto thinkStart = std::chrono::steady_clock::now();
@@ -2878,6 +3120,7 @@ namespace ge
 		out["numLevels"] = NumLevels;
 		out["numLives"] = NumLives;
 		out["startLevel"] = StartLevel;
+		out["endlessStartLevel"] = EndlessStartLevel;
 		out["hideSceneBots"] = HideSceneBots;
 		out["startInMenu"] = StartInMenu;
 		out["startOnCentreSpot"] = StartOnCentreSpot;
@@ -2917,6 +3160,9 @@ namespace ge
 		out["scanSpeed"] = ScanSpeed;
 		out["eyeHeight"] = EyeHeight;
 		out["holdDistance"] = HoldDistance;
+		out["playerBody"] = PlayerBody;
+		out["playerKitColor"] = MakeVector(PlayerKitColor.x, PlayerKitColor.y, PlayerKitColor.z);
+		out["playerBodyBack"] = PlayerBodyBack;
 		out["endlessSpreadHalfAngle"] = EndlessSpreadHalfAngle;
 		out["endlessZoneLayout"] = EndlessZoneLayout;
 		out["endlessMinZoneGap"] = EndlessMinZoneGap;
@@ -2942,6 +3188,7 @@ namespace ge
 		ReadField(in, "numLevels", NumLevels);
 		ReadField(in, "numLives", NumLives);
 		ReadField(in, "startLevel", StartLevel);
+		ReadField(in, "endlessStartLevel", EndlessStartLevel);
 		ReadField(in, "hideSceneBots", HideSceneBots);
 		ReadField(in, "startInMenu", StartInMenu);
 		ReadField(in, "startOnCentreSpot", StartOnCentreSpot);
@@ -2989,6 +3236,9 @@ namespace ge
 		ReadField(in, "scanSpeed", ScanSpeed);
 		ReadField(in, "eyeHeight", EyeHeight);
 		ReadField(in, "holdDistance", HoldDistance);
+		ReadField(in, "playerBody", PlayerBody);	// older files: none (on, black)
+		ReadVector(JsonGet(in, "playerKitColor"), &PlayerKitColor.x, 3);
+		ReadField(in, "playerBodyBack", PlayerBodyBack);
 		ReadField(in, "endlessSpreadHalfAngle", EndlessSpreadHalfAngle);
 		ReadField(in, "endlessZoneLayout", EndlessZoneLayout);
 		ReadField(in, "endlessMinZoneGap", EndlessMinZoneGap);

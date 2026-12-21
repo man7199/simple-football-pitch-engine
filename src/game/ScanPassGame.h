@@ -40,6 +40,7 @@ namespace ge
 		void OnPlayStarted(Scene& scene) override;
 		bool IsMenuOpen() const override { return m_Hud.IsMenuOpen(); }
 		bool GetPlayerView(const Scene& scene, PlayerView& out) const override;
+		void SetPlayerViewInUse(Scene& scene, bool firstPerson) override;
 		bool DrawPlayUi(Scene& scene, const Camera& camera, bool inputAllowed, bool paused) override;
 		void OnGameInputResumed(Scene& scene) override;
 

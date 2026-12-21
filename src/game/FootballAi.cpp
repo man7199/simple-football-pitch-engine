@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <random>
 #include <vector>
 
@@ -128,7 +130,7 @@ namespace ge::football
 			{
 			case EnemyType::SideTrap: character.ReactionScale = 0.5f; break;	// jumps into the lane the moment the pass goes
 			case EnemyType::LaneBlocker: character.ReactionMin = 0.5f; break;	// half a second behind every change
-			case EnemyType::Shadow: character.ReactionScale = 0.5f; break;		// "immediately" when the passer looks at him
+			case EnemyType::Shadow: character.ReactionScale = 0.5f; break;		// quick to react
 			default: break;
 			}
 		}
@@ -956,16 +958,12 @@ namespace ge::football
 			}
 			context.Board.Set("EyesOnMyMan", threat);
 
-			// E3: eye contact. The passer's view (as this defender saw it) points at the defender himself,
-			// within 12 degrees: he steps into the lane at once and stays there a moment.
+			// E3: the passer starts charging a kick: he steps out into the lane at once (no reaction time:
+			// he is waiting for it) and stays there a moment after the charge ends.
 			const BotFacts* me = GetMe(context);
-			if (me != nullptr && (EnemyType)me->Type == EnemyType::Shadow && passer != nullptr && context.Time - passer->LastSeenTime < 0.5)
+			if (me != nullptr && (EnemyType)me->Type == EnemyType::Shadow && GetWorld(context).PlayerCharging)
 			{
-				const float toMe = XMConvertToDegrees(std::atan2(me->Position.y - passer->Position.y, me->Position.x - passer->Position.x));
-				if (std::fabs(WrapDegrees(passer->Yaw - toMe)) < 12.f)
-				{
-					context.Board.Set("EyeContactUntil", (float)context.Time + 1.5f);
-				}
+				context.Board.Set("StepOutUntil", (float)context.Time + 1.5f);
 			}
 			return Status::Success;
 		}
@@ -997,7 +995,36 @@ namespace ge::football
 			}
 		}
 
-		/** Enemy team rules: told to cover a team-mate whose marker has left him (and free to move). */
+		/** Enemy team rules: switched men on a crossing run; holds until his new man comes near (and free to move). */
+		bool IsToldToHold(TickContext& context)
+		{
+			const World& world = GetWorld(context);
+			const BotFacts* me = GetMe(context);
+			const bool told = me != nullptr && me->Hold && world.CurrentPhase == Phase::PlayerHasBall && IsFreeToMove(context);
+			if (!told)
+			{
+				context.Board.Erase("Holding");
+			}
+			return told;
+		}
+
+		/** Stands where he was when the marks switched, turned to the new man coming his way. */
+		Status HoldForSwitch(TickContext& context)
+		{
+			const World& world = GetWorld(context);
+			const BotFacts* me = GetMe(context);
+			if (me == nullptr || !me->Hold)
+			{
+				return Status::Failure;
+			}
+			context.Board.Set("Holding", true);
+			MoveTo(context, me->HoldSpot, world.EnemySpeed);
+			XMFLOAT2 man;
+			context.Board.Set(keys::FaceTarget, BelievedMan(context, man) ? man : BelievedBall(context));
+			return Status::Running;
+		}
+
+		/** Enemy team rules: one of his team is away attacking, so he has a gap to cover (and is free to move). */
 		bool IsToldToCover(TickContext& context)
 		{
 			const World& world = GetWorld(context);
@@ -1012,33 +1039,19 @@ namespace ge::football
 		}
 
 		/**
-		 * Stands between the two men's lanes: his own man's mark spot and where a tight marker of the free
-		 * man would be, leaning towards the man nearer the passer (the shorter, more likely pass). Where
-		 * the men and the passer are is what he believes (his eyes, his memory), not the truth.
+		 * Covers his gap: stands on the spot the team worked out (Cover the gaps), eyes on the ball,
+		 * glancing at his own man and the team-mate he leans towards in turn.
 		 */
 		Status CoverTheFreeMan(TickContext& context)
 		{
 			const World& world = GetWorld(context);
 			const BotFacts* me = GetMe(context);
-			XMFLOAT2 man;
-			if (me == nullptr || me->CoverFriend < 0 || !BelievedMan(context, man))
+			if (me == nullptr || me->CoverFriend < 0)
 			{
 				return Status::Failure;
 			}
-			const BotFacts& free = world.Friends[(size_t)me->CoverFriend];
-			XMFLOAT2 other;
-			if (!Believed(context, free.Id, other))
-			{
-				other = free.Home;
-			}
-			const XMFLOAT2 passer = BelievedPlayer(context);
-			const XMFLOAT2 mine = GetMarkSpot(context, man, me->MarkDistance, 0.f);
-			const XMFLOAT2 theirs = GetMarkSpot(context, other, world.TightMarkDistance, 0.f);
-			const float toMine = Distance(passer, man);
-			const float toTheirs = Distance(passer, other);
-			const float lean = world.TeamRules.CoverLean * (toMine - toTheirs) / std::max(toMine + toTheirs, 1.f);
-			const float t = std::clamp(0.5f + lean, 0.2f, 0.8f);
-			const XMFLOAT2 spot = { mine.x + (theirs.x - mine.x) * t, mine.y + (theirs.y - mine.y) * t };
+			// The team gave him his gap and the spot in it (team talk: where everyone is).
+			const XMFLOAT2 spot = me->CoverSpot;
 			context.Board.Set("Covering", me->CoverFriend);
 			context.Board.Set("MarkSpot", spot);
 			MoveTo(context, spot, world.EnemySpeed * CatchUpScale(context, spot));
@@ -1061,7 +1074,7 @@ namespace ge::football
 			float side = tightened ? context.Board.Get<float>("CloseSide") : me->MarkSide;
 			// Reading the eyes: step towards the lane (less to the side, a little closer to the man).
 			// E1 keeps his gap to the side whatever the passer looks at: the open lane is his trap. E3 does
-			// not creep: he waits behind his man until the passer looks at him.
+			// not creep: he waits behind his man until the passer starts charging a kick.
 			const EnemyType type = (EnemyType)me->Type;
 			float read = world.Profile.ReadTheEyes * context.Board.Get<float>("EyesOnMyMan");
 			if (type == EnemyType::SideTrap || type == EnemyType::Shadow)
@@ -1069,9 +1082,9 @@ namespace ge::football
 				read = 0.f;
 			}
 			float speedScale = 1.f + 0.3f * read;
-			if (type == EnemyType::Shadow && context.Time < (double)context.Board.Get<float>("EyeContactUntil", -1.f))
+			if (type == EnemyType::Shadow && context.Time < (double)context.Board.Get<float>("StepOutUntil", -1.f))
 			{
-				// Seen looking at: out from behind his man, straight onto the lane.
+				// A kick coming: out from behind his man, straight onto the lane.
 				distance = world.TightMarkDistance;
 				side = 0.f;
 				speedScale = 1.6f;
@@ -1291,10 +1304,14 @@ namespace ge::football
 							b.Condition("My man has just passed?", "HasMyManJustPassed");
 							b.Action("Close him down", "CloseDown");
 						b.End();
-						b.Sequence("Cover the free man");
-							b.Condition("Told to cover a free man?", "IsToldToCover");
+						b.Sequence("Hold for the switch (team)");
+							b.Condition("Told to hold?", "IsToldToHold");
+							b.Action("Hold my ground", "HoldForSwitch");
+						b.End();
+						b.Sequence("Cover a gap (team)");
+							b.Condition("Told to cover a gap?", "IsToldToCover");
 							b.Action("Read the passer's eyes", "ReadThePassersEyes");
-							b.Action("Stand between the two", "CoverTheFreeMan");
+							b.Action("Stand in the gap", "CoverTheFreeMan");
 						b.End();
 						b.Sequence("Mark the lane");
 							b.Condition("Free to move?", "IsFreeToMove");
@@ -1875,7 +1892,7 @@ namespace ge::football
 			return told;
 		}
 
-		/** Runs to where the other one was, through the point between them: they cross. Eyes on the ball. */
+		/** Runs the way he was given (towards the other one, past his right): they cross. Eyes on the ball. */
 		Status CrossRun(TickContext& context)
 		{
 			const World& world = GetWorld(context);
@@ -1889,7 +1906,8 @@ namespace ge::football
 				context.Board.Erase("Cutting");	// a cut under way is given up
 			}
 			context.Board.Set("Crossing", me->CrossWith);
-			MoveTo(context, me->CrossTarget, world.FriendlySpeed * world.Cross.SpeedScale);
+			// Always 4 m ahead, so he never eases off as if arriving: he keeps going until the run is over.
+			MoveTo(context, { me->Position.x + me->CrossDirection.x * 400.f, me->Position.y + me->CrossDirection.y * 400.f }, world.FriendlySpeed * world.Cross.SpeedScale);
 			FaceAndLook(context, Flat(world.Ball));
 			return Status::Running;
 		}
@@ -2024,7 +2042,7 @@ namespace ge::football
 				b.End();
 				b.Sequence("Cross with a team-mate");
 					b.Condition("Told to cross?", "IsToldToCross");
-					b.Action("Run through to his place", "CrossRun");
+					b.Action("Run on past him", "CrossRun");
 				b.End();
 				b.Sequence("F1: shield");
 					b.Condition("Defender right behind me?", "IsDefenderBehindMe");
@@ -2079,8 +2097,10 @@ namespace ge::football
 			nodes.AddAction("CloseDown", CloseDown, "Opponent: closes down the man who just passed back.");
 			nodes.AddAction("ReadThePassersEyes", ReadThePassersEyes, "Opponent: notes whether the player looks at his man (moves his marking spot; not his head).");
 			nodes.AddAction("HoldThePassingLane", HoldThePassingLane, "Opponent: stands in the lane between the player and his man.");
-			nodes.AddCondition("IsToldToCover", IsToldToCover, "Opponent: the enemy team rules told him to cover a team-mate whose marker has left (sneaking, tackling).");
-			nodes.AddAction("CoverTheFreeMan", CoverTheFreeMan, "Opponent: stands between his own man's lane and the free man's, leaning to the shorter pass.");
+			nodes.AddCondition("IsToldToHold", IsToldToHold, "Opponent: his man and another marker's man are on a crossing run together; the enemy team rules switched their men, and he holds until his new man comes near.");
+			nodes.AddAction("HoldForSwitch", HoldForSwitch, "Opponent: stands where he was when the marks switched, turned to his new man coming his way.");
+			nodes.AddCondition("IsToldToCover", IsToldToCover, "Opponent: one of his team is away attacking (sneaking, tackling): the enemy team rules gave him a gap between two team-mates to cover.");
+			nodes.AddAction("CoverTheFreeMan", CoverTheFreeMan, "Opponent: stands where the team told him in his gap (its middle, leaned away from the team-mate behind the player).");
 			nodes.AddAction("HoldPosition", HoldPosition, "Opponent: stays on his marking spot.");
 			nodes.AddAction("SneakingEyes", SneakingEyes, "Opponent (head): watches the player while sneaking; looks away when caught.");
 			nodes.AddAction("GlanceAtMyMan", GlanceAtMyMan, "Opponent (head): glances back at his man for a moment.");
@@ -2097,7 +2117,7 @@ namespace ge::football
 			nodes.AddCondition("IsRunner", IsRunner, "Team-mate: an F3 (runs one way).");
 			nodes.AddCondition("IsDarter", IsDarter, "Team-mate: an F2 (darts about).");
 			nodes.AddCondition("IsToldToCross", IsToldToCross, "Team-mate (plain, F1, F2): the Game Manager paired him with a team-mate close by for a crossing run (AI Manager > Team-mates: crossing runs).");
-			nodes.AddAction("CrossRun", CrossRun, "Team-mate: runs to where the other one was, through the point between them, eyes on the ball; the Game Manager ends it there or after max time.");
+			nodes.AddAction("CrossRun", CrossRun, "Team-mate: runs towards the other one (past his right) and on, eyes on the ball, until the Game Manager ends the run (Before crossing again).");
 			nodes.AddCondition("ShouldCut", ShouldCut, "Team-mate (plain, F2): the man marking him was watching him and has just looked away (after his reaction time); or a cut under way.");
 			nodes.AddCondition("CanLookForSpace", CanLookForSpace, "Team-mate: allowed to move (not on Beginner).");
 			nodes.AddAction("WaitToPassBack", WaitToPassBack, "Team-mate: waits to pass back.");
@@ -2153,6 +2173,112 @@ namespace ge::football
 	const ai::BehaviorTree& GetChaserTree()
 	{
 		return FindTree(kChaserTree);
+	}
+
+	void NoteForDebugger(ai::Agent& agent, const World& world, double now, bool opponent)
+	{
+		ai::TickContext context(agent, &world, 0.f, now);
+		ai::Blackboard& board = agent.Board;
+		const int index = GetIndex(context);
+		char note[160] = "";
+		int state = 0;
+		if (opponent)
+		{
+			const BotFacts* me = GetMe(context);
+			board.Erase(keys::DebugMan);
+			board.Erase(keys::DebugGuessMan);
+			if (me == nullptr)
+			{
+				agent.DebugNote.clear();
+				return;
+			}
+			board.Set(keys::DebugGuessPlayer, BelievedPlayer(context));
+			const int man = me->MarkedFriend;
+			if (man >= 0 && man < (int)world.Friends.size())
+			{
+				board.Set(keys::DebugMan, world.Friends[(size_t)man].Position);
+				XMFLOAT2 guess;
+				const bool heard = board.Has("HeardAgo");
+				const float heardAgo = board.Get<float>("HeardAgo");
+				if (BelievedMan(context, guess))
+				{
+					board.Set(keys::DebugGuessMan, guess);
+				}
+				// BelievedMan notes HeardAgo as it goes: leave it as the think left it.
+				heard ? board.Set("HeardAgo", heardAgo) : board.Erase("HeardAgo");
+			}
+			// A new man since the last think: a switch (or a swap), shown for 2 s.
+			const int before = board.Get<int>("Debug.ManBefore", man);
+			if (before != man && before >= 0 && man >= 0)
+			{
+				board.Set("Debug.SwitchedAt", (float)now);
+				board.Set("Debug.SwitchedFrom", before);
+			}
+			board.Set("Debug.ManBefore", man);
+			const bool switched = now - (double)board.Get<float>("Debug.SwitchedAt", -1.0e9f) < 2.0;
+			if (me->StandDown)
+			{
+				std::snprintf(note, sizeof(note), "stood down: a team-mate is attacking");
+				state = 3;
+			}
+			else if (world.AttackingEnemy == index && index >= 0)
+			{
+				std::snprintf(note, sizeof(note), "the team's attacker");
+				state = 3;
+			}
+			else if (me->CoverFriend >= 0)
+			{
+				std::snprintf(note, sizeof(note), "covering a gap, leaning to Team-mate %d", me->CoverFriend + 1);
+				state = 1;
+			}
+			else if (me->Hold && man >= 0)
+			{
+				std::snprintf(note, sizeof(note), "switched on the cross: holds for Team-mate %d (was %d)", man + 1, board.Get<int>("Debug.SwitchedFrom", man) + 1);
+				state = 2;
+			}
+			else if (switched && man >= 0)
+			{
+				std::snprintf(note, sizeof(note), "switched: now Team-mate %d (was %d)", man + 1, board.Get<int>("Debug.SwitchedFrom") + 1);
+				state = 2;
+			}
+			else if (man >= 0)
+			{
+				std::snprintf(note, sizeof(note), "marks Team-mate %d", man + 1);
+			}
+			if (board.Has("HeardAgo"))
+			{
+				const size_t used = std::strlen(note);
+				std::snprintf(note + used, sizeof(note) - used, "%sheard him %.1f s ago", used > 0 ? ", " : "", board.Get<float>("HeardAgo"));
+			}
+		}
+		else
+		{
+			const BotFacts* me = GetMeFriend(context);
+			board.Erase(keys::DebugMarker);
+			if (me == nullptr)
+			{
+				agent.DebugNote.clear();
+				return;
+			}
+			const BotFacts* marker = FindMyMarker(world, index, me->Position);
+			if (marker != nullptr)
+			{
+				board.Set(keys::DebugMarker, marker->Position);
+				board.Set(keys::DebugMarkerWatching, IsLookingAt(world, *marker, me->Position));
+			}
+			if (me->CrossWith >= 0)
+			{
+				std::snprintf(note, sizeof(note), "crossing with Team-mate %d", me->CrossWith + 1);
+				state = 4;
+			}
+			else if (board.Get<bool>("Cutting"))
+			{
+				std::snprintf(note, sizeof(note), "cutting: his marker looked away");
+				state = 5;
+			}
+		}
+		board.Set(keys::DebugTeamState, state);
+		agent.DebugNote = note;
 	}
 
 	void ResetAgent(ai::Agent& agent, const ai::BehaviorTree& tree, int index, uint32_t seed, double now)

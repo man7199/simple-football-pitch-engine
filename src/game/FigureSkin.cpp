@@ -502,6 +502,11 @@ namespace ge
 		return true;
 	}
 
+	void CollapseSkinBone(const FigureSkin& skin, const PartFrame& frame, int part, XMFLOAT4X4& bone)
+	{
+		XMStoreFloat4x4(&bone, XMLoadFloat4x4(&skin.InverseBind[part]) * XMMatrixScaling(0.f, 0.f, 0.f) * FrameMatrix(frame));
+	}
+
 	void ComputeSkinMatrices(const FigureSkin& skin, const PartFrame frames[kPartCount], XMFLOAT4X4* bones)
 	{
 		for (int i = 0; i < kPartCount; ++i)

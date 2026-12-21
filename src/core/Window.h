@@ -29,6 +29,12 @@ namespace ge
 		void SetTitle(const wchar_t* title);
 		/** Fills the screen (still a window, with its title bar): how an exported game starts. */
 		void Maximize();
+		/**
+		 * Full screen without a border, on the monitor the window is on (still a window underneath:
+		 * Alt+Tab and other monitors stay as they are). Off puts the window back where and as it was.
+		 */
+		void SetFullScreen(bool fullScreen);
+		bool IsFullScreen() const { return m_FullScreen; }
 
 		/**
 		 * A function that sees every window message first (the UI library uses it for its input). If it
@@ -79,6 +85,9 @@ namespace ge
 		bool m_Minimized = false;
 		bool m_Resized = false;
 		bool m_Closed = false;
+		bool m_FullScreen = false;
+		WINDOWPLACEMENT m_WindowedPlacement = { sizeof(WINDOWPLACEMENT) };	// where it was before full screen
+		LONG m_WindowedStyle = 0;
 
 		bool m_KeyDown[256] = {};
 		bool m_KeyPressed[256] = {};
