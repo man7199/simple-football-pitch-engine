@@ -61,7 +61,8 @@ namespace ge
 	 *   Jobs        the job system's last frame as a timeline, one row per thread
 	 *
 	 * In the 3D view: left-click an object to select it, drag it to move it over the ground,
-	 * Delete removes it, Ctrl+D duplicates it, Tab hides the whole UI.
+	 * Delete removes it, Ctrl+D duplicates it, Tab hides the whole UI. The selected object has a gizmo
+	 * (Q select only, W move, E rotate, R scale; Ctrl snaps): drag an axis handle or a ring.
 	 *
 	 * Play mode (the Play button, Ctrl+P): the scene is copied, the game runs on the real scene (the
 	 * game spawns what it needs), and Stop (Ctrl+P, or EXIT GAME in the game's
@@ -211,6 +212,36 @@ namespace ge
 
 		EditorContext m_Context;
 		GameObject::Id m_Selection = GameObject::kInvalidId;
+
+		// ---- Gizmo: move / rotate / scale the selection with handles ----
+		enum class GizmoTool
+		{
+			Select,		// Q: no handles (drag the object over the ground)
+			Move,		// W: an arrow per axis (world), the centre square moves over its own height
+			Rotate,		// E: a ring per angle (yaw about Z, pitch, roll)
+			Scale		// R: a box per local axis, the centre box all three
+		};
+		struct GizmoHandle
+		{
+			int Axis = -1;					// 0 x, 1 y, 2 z, 3 the centre (-1: none)
+		};
+		/** The handle under the mouse, if any (screen space). */
+		GizmoHandle HitGizmo(const DirectX::XMFLOAT2& mouse) const;
+		/** Drags a handle (from the press to the release), and draws the gizmo. */
+		void UpdateGizmo(bool mouseOverUi);
+		void DrawGizmo();
+		/** The gizmo's three axes for the tool: world (move), the angles' own (rotate), local (scale). */
+		void GetGizmoAxes(const Transform& transform, DirectX::XMFLOAT3 axes[3]) const;
+		float GetGizmoLength(const DirectX::XMFLOAT3& at) const;
+		bool ProjectToScreen(const DirectX::XMFLOAT3& point, DirectX::XMFLOAT2& out) const;
+		GizmoTool m_GizmoTool = GizmoTool::Move;
+		int m_GizmoAxis = -1;				// the handle being dragged (-1: none)
+		int m_GizmoHover = -1;
+		Transform m_GizmoStart;				// the transform when the drag started
+		DirectX::XMFLOAT2 m_GizmoMouseStart = {};
+		float m_GizmoParamStart = 0.f;		// move: where along the axis the drag started
+		DirectX::XMFLOAT3 m_GizmoGrab = {};	// rotate: the point on the ring that was grabbed
+		DirectX::XMFLOAT2 m_GizmoGroundStart = {};	// move centre: the plane point under the mouse at the start
 
 		// Dragging an object over the ground with the left mouse button.
 		bool m_DragCandidate = false;		// the button went down on the selected object

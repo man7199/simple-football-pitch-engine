@@ -744,6 +744,26 @@ namespace ge
 				{
 					ImGui::TextColored(ImVec4(1.f, 0.45f, 0.3f, 1.f), "%s", problem.c_str());
 				}
+				// The gizmo's tool.
+				const char* tools[] = { "Q Select", "W Move", "E Rotate", "R Scale" };
+				for (int tool = 0; tool < 4; ++tool)
+				{
+					ImGui::SameLine(0.f, tool == 0 ? 18.f : 4.f);
+					const bool current = (int)m_GizmoTool == tool;
+					if (current)
+					{
+						ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+					}
+					if (ImGui::Button(tools[tool]))
+					{
+						m_GizmoTool = (GizmoTool)tool;
+					}
+					if (current)
+					{
+						ImGui::PopStyleColor();
+					}
+				}
+				ImGui::SetItemTooltip("Drag a handle of the selected object. Ctrl snaps: 10 cm, 15 degrees, 0.1.");
 			}
 			else
 			{
@@ -842,6 +862,412 @@ namespace ge
 		const XMVECTOR farPoint = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 0.5f, 1.f), inverseViewProjection);
 		origin = nearPoint;
 		direction = XMVector3Normalize(XMVectorSubtract(farPoint, nearPoint));
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Gizmo
+	// ---------------------------------------------------------------------------------------------
+
+	namespace
+	{
+		constexpr float kGizmoPickPixels = 8.f;
+		constexpr int kRingSegments = 64;
+
+		const ImU32 kGizmoColors[4] = { IM_COL32(232, 72, 72, 255), IM_COL32(86, 204, 86, 255), IM_COL32(84, 128, 245, 255), IM_COL32(230, 230, 230, 255) };
+		const ImU32 kGizmoActive = IM_COL32(255, 220, 60, 255);
+
+		float DistanceToSegment(const XMFLOAT2& p, const XMFLOAT2& a, const XMFLOAT2& b)
+		{
+			const float abx = b.x - a.x;
+			const float aby = b.y - a.y;
+			const float length2 = abx * abx + aby * aby;
+			const float t = length2 > 1e-6f ? std::clamp(((p.x - a.x) * abx + (p.y - a.y) * aby) / length2, 0.f, 1.f) : 0.f;
+			return std::hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t));
+		}
+
+		XMFLOAT3 Add(const XMFLOAT3& a, const XMFLOAT3& b, float scale = 1.f)
+		{
+			return { a.x + b.x * scale, a.y + b.y * scale, a.z + b.z * scale };
+		}
+
+		/** Two unit vectors at right angles to the axis and each other: the plane of its ring. */
+		void RingBasis(const XMFLOAT3& axis, XMFLOAT3& u, XMFLOAT3& v)
+		{
+			const XMVECTOR a = XMVector3Normalize(XMLoadFloat3(&axis));
+			const XMVECTOR helper = std::fabs(axis.z) < 0.9f ? XMVectorSet(0.f, 0.f, 1.f, 0.f) : XMVectorSet(1.f, 0.f, 0.f, 0.f);
+			const XMVECTOR first = XMVector3Normalize(XMVector3Cross(a, helper));
+			XMStoreFloat3(&u, first);
+			XMStoreFloat3(&v, XMVector3Cross(a, first));
+		}
+
+		XMFLOAT3 RingPoint(const XMFLOAT3& center, const XMFLOAT3& u, const XMFLOAT3& v, float radius, int i)
+		{
+			const float angle = XM_2PI * (float)i / (float)kRingSegments;
+			return Add(Add(center, u, radius * std::cos(angle)), v, radius * std::sin(angle));
+		}
+
+		/** Along a line (point, unit direction): where it comes closest to a ray. */
+		float ClosestOnLine(const XMFLOAT3& point, const XMFLOAT3& axis, FXMVECTOR origin, FXMVECTOR direction)
+		{
+			const XMVECTOR a = XMLoadFloat3(&axis);
+			const XMVECTOR w = XMVectorSubtract(XMLoadFloat3(&point), origin);
+			const float b = XMVectorGetX(XMVector3Dot(a, direction));
+			const float c1 = XMVectorGetX(XMVector3Dot(a, w));
+			const float c2 = XMVectorGetX(XMVector3Dot(direction, w));
+			const float denominator = 1.f - b * b;
+			return denominator > 1e-5f ? (b * c2 - c1) / denominator : 0.f;
+		}
+
+		float Snap(float value, float step)
+		{
+			return std::round(value / step) * step;
+		}
+	}
+
+	bool Editor::ProjectToScreen(const XMFLOAT3& point, XMFLOAT2& out) const
+	{
+		const XMVECTOR clip = XMVector4Transform(XMVectorSet(point.x, point.y, point.z, 1.f), m_Context.ViewCamera->GetViewProjection());
+		const float w = XMVectorGetW(clip);
+		if (w <= 1e-3f)
+		{
+			return false;	// behind the camera
+		}
+		const ImVec2 display = ImGui::GetIO().DisplaySize;
+		out = { (XMVectorGetX(clip) / w * 0.5f + 0.5f) * display.x, (0.5f - XMVectorGetY(clip) / w * 0.5f) * display.y };
+		return true;
+	}
+
+	float Editor::GetGizmoLength(const XMFLOAT3& at) const
+	{
+		// About the same size on screen however far away: a fixed share of the distance.
+		const XMFLOAT3& eye = m_Context.ViewCamera->GetPosition();
+		return std::max(std::sqrt((at.x - eye.x) * (at.x - eye.x) + (at.y - eye.y) * (at.y - eye.y) + (at.z - eye.z) * (at.z - eye.z)) * 0.16f, 1.f);
+	}
+
+	void Editor::GetGizmoAxes(const Transform& transform, XMFLOAT3 axes[3]) const
+	{
+		if (m_GizmoTool == GizmoTool::Move)
+		{
+			axes[0] = { 1.f, 0.f, 0.f };
+			axes[1] = { 0.f, 1.f, 0.f };
+			axes[2] = { 0.f, 0.f, 1.f };
+			return;
+		}
+		const XMMATRIX rotation = transform.GetRotationMatrix();
+		XMStoreFloat3(&axes[0], XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(1.f, 0.f, 0.f, 0.f), rotation)));
+		if (m_GizmoTool == GizmoTool::Rotate)
+		{
+			// The angles' own axes: roll about the object's X, pitch about Y turned by the yaw, yaw about Z.
+			const float yaw = XMConvertToRadians(transform.Yaw);
+			axes[1] = { -std::sin(yaw), std::cos(yaw), 0.f };
+			axes[2] = { 0.f, 0.f, 1.f };
+			return;
+		}
+		XMStoreFloat3(&axes[1], XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0.f, 1.f, 0.f, 0.f), rotation)));
+		XMStoreFloat3(&axes[2], XMVector3Normalize(XMVector3TransformNormal(XMVectorSet(0.f, 0.f, 1.f, 0.f), rotation)));
+	}
+
+	Editor::GizmoHandle Editor::HitGizmo(const XMFLOAT2& mouse) const
+	{
+		GizmoHandle hit;
+		const GameObject* object = m_Context.SceneToEdit->Find(m_Selection);
+		XMFLOAT2 center;
+		if (object == nullptr || m_GizmoTool == GizmoTool::Select || !ProjectToScreen(object->GetTransform().Position, center))
+		{
+			return hit;
+		}
+		const Transform& transform = object->GetTransform();
+		const float length = GetGizmoLength(transform.Position);
+		XMFLOAT3 axes[3];
+		GetGizmoAxes(transform, axes);
+		float best = kGizmoPickPixels;
+		if (m_GizmoTool != GizmoTool::Rotate && std::hypot(mouse.x - center.x, mouse.y - center.y) < kGizmoPickPixels + 2.f)
+		{
+			hit.Axis = 3;
+			return hit;
+		}
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			if (m_GizmoTool == GizmoTool::Rotate)
+			{
+				XMFLOAT3 u;
+				XMFLOAT3 v;
+				RingBasis(axes[axis], u, v);
+				XMFLOAT2 previous;
+				bool hasPrevious = false;
+				for (int i = 0; i <= kRingSegments; ++i)
+				{
+					XMFLOAT2 point;
+					const bool visible = ProjectToScreen(RingPoint(transform.Position, u, v, length, i), point);
+					if (visible && hasPrevious)
+					{
+						const float distance = DistanceToSegment(mouse, previous, point);
+						if (distance < best)
+						{
+							best = distance;
+							hit.Axis = axis;
+						}
+					}
+					previous = point;
+					hasPrevious = visible;
+				}
+				continue;
+			}
+			XMFLOAT2 end;
+			if (ProjectToScreen(Add(transform.Position, axes[axis], length), end))
+			{
+				const float distance = DistanceToSegment(mouse, center, end);
+				if (distance < best)
+				{
+					best = distance;
+					hit.Axis = axis;
+				}
+			}
+		}
+		return hit;
+	}
+
+	void Editor::UpdateGizmo(bool mouseOverUi)
+	{
+		GameObject* object = m_Context.SceneToEdit->Find(m_Selection);
+		if (object == nullptr || m_GizmoTool == GizmoTool::Select || !m_Context.Options->ShowUi)
+		{
+			m_GizmoAxis = -1;
+			m_GizmoHover = -1;
+			return;
+		}
+		const ImGuiIO& io = ImGui::GetIO();
+		const XMFLOAT2 mouse = { io.MousePos.x, io.MousePos.y };
+		Transform& transform = object->GetTransform();
+
+		if (m_GizmoAxis < 0)
+		{
+			m_GizmoHover = mouseOverUi ? -1 : HitGizmo(mouse).Axis;
+			if (m_GizmoHover >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+			{
+				// A handle grabbed: remember how things were, to drag from.
+				m_GizmoAxis = m_GizmoHover;
+				m_GizmoStart = transform;
+				m_GizmoMouseStart = mouse;
+				XMVECTOR origin;
+				XMVECTOR direction;
+				GetMouseRay(mouse.x, mouse.y, origin, direction);
+				XMFLOAT3 axes[3];
+				GetGizmoAxes(transform, axes);
+				if (m_GizmoTool == GizmoTool::Move && m_GizmoAxis < 3)
+				{
+					m_GizmoParamStart = ClosestOnLine(transform.Position, axes[m_GizmoAxis], origin, direction);
+				}
+				else if (m_GizmoTool == GizmoTool::Move)
+				{
+					const float dz = XMVectorGetZ(direction);
+					const float t = std::fabs(dz) > 1e-4f ? (transform.Position.z - XMVectorGetZ(origin)) / dz : 0.f;
+					m_GizmoGroundStart = { XMVectorGetX(origin) + XMVectorGetX(direction) * t, XMVectorGetY(origin) + XMVectorGetY(direction) * t };
+				}
+				else if (m_GizmoTool == GizmoTool::Rotate)
+				{
+					// The point on the ring nearest the mouse: the drag turns it along the ring.
+					XMFLOAT3 u;
+					XMFLOAT3 v;
+					RingBasis(axes[m_GizmoAxis], u, v);
+					const float length = GetGizmoLength(transform.Position);
+					float best = 1.0e30f;
+					for (int i = 0; i < kRingSegments; ++i)
+					{
+						const XMFLOAT3 world = RingPoint(transform.Position, u, v, length, i);
+						XMFLOAT2 point;
+						if (ProjectToScreen(world, point) && std::hypot(point.x - mouse.x, point.y - mouse.y) < best)
+						{
+							best = std::hypot(point.x - mouse.x, point.y - mouse.y);
+							m_GizmoGrab = world;
+						}
+					}
+				}
+			}
+		}
+		else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+		{
+			m_GizmoAxis = -1;
+		}
+		else
+		{
+			const bool snap = io.KeyCtrl;
+			XMFLOAT3 axes[3];
+			GetGizmoAxes(m_GizmoStart, axes);
+			const float length = GetGizmoLength(m_GizmoStart.Position);
+			XMFLOAT2 center;
+			ProjectToScreen(m_GizmoStart.Position, center);
+			const XMFLOAT2 moved = { mouse.x - m_GizmoMouseStart.x, mouse.y - m_GizmoMouseStart.y };
+			XMVECTOR origin;
+			XMVECTOR direction;
+			GetMouseRay(mouse.x, mouse.y, origin, direction);
+			switch (m_GizmoTool)
+			{
+			case GizmoTool::Move:
+				if (m_GizmoAxis < 3)
+				{
+					// Along the axis: as far as the mouse ray's closest point has gone (Ctrl: 10 cm steps).
+					float along = ClosestOnLine(m_GizmoStart.Position, axes[m_GizmoAxis], origin, direction) - m_GizmoParamStart;
+					along = snap ? Snap(along, 10.f) : along;
+					transform.Position = Add(m_GizmoStart.Position, axes[m_GizmoAxis], along);
+				}
+				else
+				{
+					// The centre: over its own height, under the mouse.
+					const float dz = XMVectorGetZ(direction);
+					if (std::fabs(dz) > 1e-4f)
+					{
+						const float t = (m_GizmoStart.Position.z - XMVectorGetZ(origin)) / dz;
+						if (t > 0.f && t < 100000.f)
+						{
+							float x = m_GizmoStart.Position.x + XMVectorGetX(origin) + XMVectorGetX(direction) * t - m_GizmoGroundStart.x;
+							float y = m_GizmoStart.Position.y + XMVectorGetY(origin) + XMVectorGetY(direction) * t - m_GizmoGroundStart.y;
+							transform.Position.x = snap ? Snap(x, 10.f) : x;
+							transform.Position.y = snap ? Snap(y, 10.f) : y;
+						}
+					}
+				}
+				break;
+			case GizmoTool::Rotate:
+			{
+				// The mouse along the ring's direction at the grabbed point, half a degree a pixel (Ctrl: 15 degree steps).
+				const XMVECTOR axis = XMLoadFloat3(&axes[m_GizmoAxis]);
+				const XMVECTOR arm = XMVectorSubtract(XMLoadFloat3(&m_GizmoGrab), XMLoadFloat3(&m_GizmoStart.Position));
+				XMFLOAT3 tangent;
+				XMStoreFloat3(&tangent, XMVector3Normalize(XMVector3Cross(axis, arm)));
+				XMFLOAT2 from;
+				XMFLOAT2 to;
+				if (!ProjectToScreen(m_GizmoGrab, from) || !ProjectToScreen(Add(m_GizmoGrab, tangent, length * 0.2f), to))
+				{
+					break;
+				}
+				const float tx = to.x - from.x;
+				const float ty = to.y - from.y;
+				const float tl = std::hypot(tx, ty);
+				if (tl < 1e-3f)
+				{
+					break;
+				}
+				float degrees = (moved.x * tx + moved.y * ty) / tl * 0.5f;
+				degrees = snap ? Snap(degrees, 15.f) : degrees;
+				// A right-handed turn about each axis, as the angles count it (see Transform::GetRotationMatrix).
+				transform.Roll = m_GizmoStart.Roll + (m_GizmoAxis == 0 ? degrees : 0.f);
+				transform.Pitch = m_GizmoStart.Pitch - (m_GizmoAxis == 1 ? degrees : 0.f);
+				transform.Yaw = m_GizmoStart.Yaw + (m_GizmoAxis == 2 ? degrees : 0.f);
+				break;
+			}
+			case GizmoTool::Scale:
+			{
+				// Along the handle on screen: +150 px doubles it (Ctrl: 0.1 steps); the centre scales all three.
+				float pixels = moved.x - moved.y;
+				if (m_GizmoAxis < 3)
+				{
+					XMFLOAT2 end;
+					if (ProjectToScreen(Add(m_GizmoStart.Position, axes[m_GizmoAxis], length), end))
+					{
+						const float sx = end.x - center.x;
+						const float sy = end.y - center.y;
+						const float sl = std::max(std::hypot(sx, sy), 1e-3f);
+						pixels = (moved.x * sx + moved.y * sy) / sl;
+					}
+				}
+				const float factor = std::max(1.f + pixels / 150.f, 0.01f);
+				float* scales[3] = { &transform.Scale.x, &transform.Scale.y, &transform.Scale.z };
+				const float starts[3] = { m_GizmoStart.Scale.x, m_GizmoStart.Scale.y, m_GizmoStart.Scale.z };
+				for (int i = 0; i < 3; ++i)
+				{
+					if (m_GizmoAxis == 3 || m_GizmoAxis == i)
+					{
+						const float value = std::max(starts[i] * factor, 0.01f);
+						*scales[i] = snap ? std::max(Snap(value, 0.1f), 0.1f) : value;
+					}
+				}
+				break;
+			}
+			default:
+				break;
+			}
+		}
+		DrawGizmo();
+	}
+
+	void Editor::DrawGizmo()
+	{
+		const GameObject* object = m_Context.SceneToEdit->Find(m_Selection);
+		XMFLOAT2 center;
+		if (object == nullptr || m_GizmoTool == GizmoTool::Select || !ProjectToScreen(object->GetTransform().Position, center))
+		{
+			return;
+		}
+		const Transform& transform = object->GetTransform();
+		const float length = GetGizmoLength(transform.Position);
+		XMFLOAT3 axes[3];
+		GetGizmoAxes(transform, axes);
+		ImDrawList* list = ImGui::GetBackgroundDrawList();
+		const int highlighted = m_GizmoAxis >= 0 ? m_GizmoAxis : m_GizmoHover;
+		auto color = [&](int axis) { return axis == highlighted ? kGizmoActive : kGizmoColors[axis]; };
+		const ImVec2 c(center.x, center.y);
+
+		if (m_GizmoTool == GizmoTool::Rotate)
+		{
+			for (int axis = 0; axis < 3; ++axis)
+			{
+				XMFLOAT3 u;
+				XMFLOAT3 v;
+				RingBasis(axes[axis], u, v);
+				XMFLOAT2 previous;
+				bool hasPrevious = false;
+				for (int i = 0; i <= kRingSegments; ++i)
+				{
+					XMFLOAT2 point;
+					const bool visible = ProjectToScreen(RingPoint(transform.Position, u, v, length, i), point);
+					if (visible && hasPrevious)
+					{
+						list->AddLine(ImVec2(previous.x, previous.y), ImVec2(point.x, point.y), color(axis), axis == highlighted ? 3.5f : 2.f);
+					}
+					previous = point;
+					hasPrevious = visible;
+				}
+			}
+			char text[64];
+			std::snprintf(text, sizeof(text), "yaw %.0f  pitch %.0f  roll %.0f", transform.Yaw, transform.Pitch, transform.Roll);
+			list->AddText(ImVec2(c.x + 12.f, c.y + 12.f), IM_COL32(255, 255, 255, 220), text);
+			return;
+		}
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			XMFLOAT2 end;
+			if (!ProjectToScreen(Add(transform.Position, axes[axis], length), end))
+			{
+				continue;
+			}
+			const ImVec2 e(end.x, end.y);
+			const float thickness = axis == highlighted ? 3.5f : 2.5f;
+			list->AddLine(c, e, color(axis), thickness);
+			const float dx = e.x - c.x;
+			const float dy = e.y - c.y;
+			const float dl = std::max(std::hypot(dx, dy), 1e-3f);
+			const ImVec2 along(dx / dl, dy / dl);
+			const ImVec2 across(-along.y, along.x);
+			if (m_GizmoTool == GizmoTool::Move)
+			{
+				// An arrowhead.
+				list->AddTriangleFilled(ImVec2(e.x + along.x * 12.f, e.y + along.y * 12.f), ImVec2(e.x + across.x * 6.f, e.y + across.y * 6.f),
+					ImVec2(e.x - across.x * 6.f, e.y - across.y * 6.f), color(axis));
+			}
+			else
+			{
+				list->AddRectFilled(ImVec2(e.x - 5.f, e.y - 5.f), ImVec2(e.x + 5.f, e.y + 5.f), color(axis));
+			}
+		}
+		// The centre: move over its height (a square) / scale all three (a box).
+		list->AddRectFilled(ImVec2(c.x - 6.f, c.y - 6.f), ImVec2(c.x + 6.f, c.y + 6.f), (highlighted == 3 ? kGizmoActive : kGizmoColors[3]) & 0xC0FFFFFF);
+		if (m_GizmoTool == GizmoTool::Scale)
+		{
+			char text[64];
+			std::snprintf(text, sizeof(text), "%.2f  %.2f  %.2f", transform.Scale.x, transform.Scale.y, transform.Scale.z);
+			list->AddText(ImVec2(c.x + 12.f, c.y + 12.f), IM_COL32(255, 255, 255, 220), text);
+		}
 	}
 
 	std::optional<XMFLOAT2> Editor::IntersectGround(FXMVECTOR origin, FXMVECTOR direction)
@@ -947,6 +1373,12 @@ namespace ge
 		{
 			m_DragCandidate = false;
 			m_Dragging = false;
+			m_GizmoAxis = -1;
+			m_GizmoHover = -1;
+			if (m_Context.Options->ShowUi)
+			{
+				DrawGizmo();	// still shown while flying, just not grabbable
+			}
 			return;
 		}
 
@@ -964,6 +1396,34 @@ namespace ge
 					DuplicateSelection();
 				}
 			}
+		}
+
+		// ---- The gizmo: Q W E R pick the tool; a drag on a handle is the gizmo's, not a selection ----
+		if (!keyboardOverUi && !ImGui::GetIO().KeyCtrl && m_GizmoAxis < 0)
+		{
+			if (ImGui::IsKeyPressed(ImGuiKey_Q, false))
+			{
+				m_GizmoTool = GizmoTool::Select;
+			}
+			else if (ImGui::IsKeyPressed(ImGuiKey_W, false))
+			{
+				m_GizmoTool = GizmoTool::Move;
+			}
+			else if (ImGui::IsKeyPressed(ImGuiKey_E, false))
+			{
+				m_GizmoTool = GizmoTool::Rotate;
+			}
+			else if (ImGui::IsKeyPressed(ImGuiKey_R, false))
+			{
+				m_GizmoTool = GizmoTool::Scale;
+			}
+		}
+		UpdateGizmo(mouseOverUi);
+		if (m_GizmoAxis >= 0)
+		{
+			m_DragCandidate = false;
+			m_Dragging = false;
+			return;
 		}
 
 		// ---- Click to select, drag to move ----
