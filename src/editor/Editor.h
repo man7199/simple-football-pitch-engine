@@ -7,7 +7,9 @@
 #include "scene/Scene.h"
 
 #include <DirectXMath.h>
+#include <deque>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -124,8 +126,14 @@ namespace ge
 		bool LoadScene();
 		/** Reads Saved/Benchmark.json into the benchmark's plan, if the file is there. */
 		void LoadBenchmarkPlan();
-		/** At exit: saves the settings, and a modified scene to kAutosavePath (never over the real scene file). */
+		/**
+		 * At exit: saves the editor's own preferences (view, camera, panels, AI views) into the settings
+		 * file but keeps its look settings (grass, sky, shadows, audio) as last saved with Ctrl+S; writes
+		 * a modified scene to kAutosavePath (never over the real scene file).
+		 */
 		void OnShutdown();
+		/** The settings that only Ctrl+S saves: the settings without the editor's own preferences. */
+		static Json GetLookSettings(const Json& settings);
 		bool IsSceneModified() const { return m_SceneModified; }
 
 		// ---- Play mode ----
@@ -322,6 +330,24 @@ namespace ge
 		// Saving.
 		std::string m_SavedSceneText;		// the scene file's text as last saved or loaded, to notice changes
 		bool m_SceneModified = false;
+		std::string m_SavedSettingsText;	// the settings file's text as last loaded or saved with Ctrl+S
+		bool m_SettingsModified = false;	// the look settings (grass, sky, shadows, audio) differ from it
+
+		// ---- Undo (Ctrl+Z): the scene as it was before each of the last few changes ----
+		static constexpr size_t kUndoSteps = 3;
+		struct UndoStep
+		{
+			std::unique_ptr<Scene> State;
+			GameObject::Id Selection = GameObject::kInvalidId;
+		};
+		/** Notices a finished change (no mouse button or widget held) and keeps the state before it. */
+		void UpdateUndo(float deltaSeconds);
+		void Undo();
+		std::deque<UndoStep> m_UndoSteps;	// oldest first
+		UndoStep m_UndoCurrent;				// the scene as it settled after the last change
+		std::string m_UndoCurrentText;
+		float m_UndoCheckTimer = 0.f;
+		bool m_UndoRequested = false;		// from the Edit menu: done at the next input step
 		float m_ModifiedCheckTimer = 0.f;
 		std::string m_StatusText;
 		float m_StatusTime = 0.f;

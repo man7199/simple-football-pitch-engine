@@ -1120,6 +1120,7 @@
 					"numLevels": 5,
 					"numLives": 3,
 					"startLevel": 1,
+					"endlessStartLevel": 5,
 					"hideSceneBots": true,
 					"startInMenu": true,
 					"startOnCentreSpot": true,

@@ -337,6 +337,8 @@ namespace ge
 
 	void Editor::ApplySettings(const Json& settings)
 	{
+		m_SavedSettingsText = WriteJson(settings);
+		m_SettingsModified = false;
 		RenderOptions& options = *m_Context.Options;
 		const Json& view = JsonGet(settings, "view");
 		ReadField(view, "vsync", options.VSync);
@@ -461,7 +463,24 @@ namespace ge
 
 	bool Editor::SaveSettings()
 	{
-		return SaveJsonFile(kSettingsPath, CollectSettings());
+		const Json settings = CollectSettings();
+		if (!SaveJsonFile(kSettingsPath, settings))
+		{
+			return false;
+		}
+		m_SavedSettingsText = WriteJson(settings);
+		m_SettingsModified = false;
+		return true;
+	}
+
+	Json Editor::GetLookSettings(const Json& settings)
+	{
+		Json look = settings.is_object() ? settings : Json::object();
+		for (const char* key : { "version", "view", "camera", "panels", "aiViews", "aiConesFullLength" })
+		{
+			look.erase(key);
+		}
+		return look;
 	}
 
 	bool Editor::SaveScene()
@@ -528,6 +547,79 @@ namespace ge
 		}
 		m_ModifiedCheckTimer = 0.5f;
 		m_SceneModified = WriteJson(SceneSerializer::Save(GetSceneToSave(), GetSerializationContext())) != m_SavedSceneText;
+
+		Json saved;
+		std::string error;
+		const bool haveSaved = !m_SavedSettingsText.empty() && ParseJson(m_SavedSettingsText, saved, error);
+		m_SettingsModified = haveSaved && WriteJson(GetLookSettings(CollectSettings())) != WriteJson(GetLookSettings(saved));
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Undo
+	// ---------------------------------------------------------------------------------------------
+
+	void Editor::UpdateUndo(float deltaSeconds)
+	{
+		if (m_Playing)
+		{
+			m_UndoCurrentText.clear();	// play changes are not edits: start again from the scene after Stop
+			return;
+		}
+		// Only between changes: a drag, a slider or a text field still held is one change in the making.
+		if (ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left) || m_GizmoAxis >= 0 || m_Dragging)
+		{
+			return;
+		}
+		m_UndoCheckTimer -= deltaSeconds;
+		if (m_UndoCheckTimer > 0.f && !m_UndoCurrentText.empty())
+		{
+			return;
+		}
+		m_UndoCheckTimer = 0.25f;
+
+		const Scene& scene = *m_Context.SceneToEdit;
+		std::string text = WriteJson(SceneSerializer::Save(scene, GetSerializationContext()));
+		if (text == m_UndoCurrentText)
+		{
+			return;
+		}
+		if (!m_UndoCurrentText.empty() && m_UndoCurrent.State)
+		{
+			// A change happened since the scene last settled: what it was before is one undo step.
+			m_UndoSteps.push_back(std::move(m_UndoCurrent));
+			while (m_UndoSteps.size() > kUndoSteps)
+			{
+				m_UndoSteps.pop_front();
+			}
+		}
+		m_UndoCurrent.State = std::make_unique<Scene>();
+		m_UndoCurrent.State->CopyFrom(scene);
+		m_UndoCurrent.Selection = m_Selection;
+		m_UndoCurrentText = std::move(text);
+	}
+
+	void Editor::Undo()
+	{
+		if (m_UndoSteps.empty())
+		{
+			SetStatus("Nothing to undo");
+			return;
+		}
+		UndoStep step = std::move(m_UndoSteps.back());
+		m_UndoSteps.pop_back();
+		Scene& scene = *m_Context.SceneToEdit;
+		scene.CopyFrom(*step.State);
+		m_Selection = scene.Find(step.Selection) != nullptr ? step.Selection : GameObject::kInvalidId;
+		m_GizmoAxis = -1;
+		m_DragCandidate = false;
+		m_Dragging = false;
+
+		// The restored scene is the settled one now, so the undo itself is not taken as a new change.
+		m_UndoCurrent = std::move(step);
+		m_UndoCurrentText = WriteJson(SceneSerializer::Save(scene, GetSerializationContext()));
+		m_UndoCheckTimer = 0.25f;
+		m_ModifiedCheckTimer = 0.f;
+		SetStatus("Undo (" + std::to_string(m_UndoSteps.size()) + " more)");
 	}
 
 	void Editor::OnShutdown()
@@ -536,7 +628,20 @@ namespace ge
 		{
 			return;	// start-up failed before the editor was set up, or a player's game: nothing to save
 		}
-		SaveSettings();
+		// The editor's preferences are kept; the look settings only as last saved with Ctrl+S (or, with no
+		// settings file yet, as they are now).
+		Json saved;
+		std::string error;
+		Json settings = CollectSettings();
+		if (!m_SavedSettingsText.empty() && ParseJson(m_SavedSettingsText, saved, error) && saved.is_object())
+		{
+			Json look = GetLookSettings(saved);
+			for (auto it = look.begin(); it != look.end(); ++it)
+			{
+				settings[it.key()] = it.value();
+			}
+		}
+		SaveJsonFile(kSettingsPath, settings);
 		m_ModifiedCheckTimer = 0.f;
 		UpdateModifiedFlag(0.f);
 		if (m_SceneModified)
@@ -1344,6 +1449,20 @@ namespace ge
 		}
 		ProcessPlayRequests();
 
+		// Ctrl+Z: back to before the last scene change (not while playing: Stop undoes play anyway).
+		if (!m_Playing && !keyboardOverUi && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, true))
+		{
+			m_UndoRequested = true;
+		}
+		if (m_UndoRequested)
+		{
+			m_UndoRequested = false;
+			if (!m_Playing)
+			{
+				Undo();
+			}
+		}
+
 		// Tab hides / shows the editor in every mode, playing too (the game's menu key is Esc).
 		if (!keyboardOverUi && ImGui::IsKeyPressed(ImGuiKey_Tab, false))
 		{
@@ -1496,6 +1615,7 @@ namespace ge
 		m_SmoothedFrameMs += (deltaSeconds * 1000.f - m_SmoothedFrameMs) * 0.05f;
 		m_StatusTime = std::max(m_StatusTime - deltaSeconds, 0.f);
 		UpdateModifiedFlag(deltaSeconds);
+		UpdateUndo(deltaSeconds);
 
 		// While the game has the mouse the panels are out of the way (Esc opens the game's menu, and
 		// they are back unless Tab has hidden them). The HUD itself is drawn by UpdateGameView, after
@@ -1727,7 +1847,17 @@ namespace ge
 			}
 			ImGui::Separator();
 			ImGui::TextDisabled("Scene:     %s", kScenePath);
-			ImGui::TextDisabled("Settings:  %s (saved at exit too)", kSettingsPath);
+			ImGui::TextDisabled("Settings:  %s (grass, sky, shadows, audio: Ctrl+S only)", kSettingsPath);
+			ImGui::EndMenu();
+		}
+
+		if (ImGui::BeginMenu("Edit"))
+		{
+			if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !m_Playing && !m_UndoSteps.empty()))
+			{
+				m_UndoRequested = true;
+			}
+			ImGui::TextDisabled("Keeps the last %zu scene changes (%zu now)", kUndoSteps, m_UndoSteps.size());
 			ImGui::EndMenu();
 		}
 
@@ -1816,7 +1946,9 @@ namespace ge
 			ImGui::EndMenu();
 		}
 
-		ImGui::TextDisabled("   %zu objects%s   |   Tab hides the UI%s", scene.GetObjects().size(), m_SceneModified ? "   |   scene not saved (Ctrl+S)" : "",
+		const char* unsaved = m_SceneModified && m_SettingsModified ? "   |   scene and settings not saved (Ctrl+S)"
+			: m_SceneModified ? "   |   scene not saved (Ctrl+S)" : m_SettingsModified ? "   |   settings not saved (Ctrl+S)" : "";
+		ImGui::TextDisabled("   %zu objects%s   |   Tab hides the UI%s", scene.GetObjects().size(), unsaved,
 			m_Playing ? "   |   PLAYING: changes are undone on Stop" : "");
 		if (m_StatusTime > 0.f)
 		{
