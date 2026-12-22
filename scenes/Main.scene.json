@@ -1124,23 +1124,25 @@
 					"hideSceneBots": true,
 					"startInMenu": true,
 					"startOnCentreSpot": true,
-					"decisionTimeStart": 3.0,
-					"decisionTimeMid": 2.5,
+					"recentreOnLayout": true,
+					"recentreBeyond": 0.0,
+					"decisionTimeStart": 4.0,
+					"decisionTimeMid": 3.0,
 					"decisionTimeMin": 2.0,
 					"clockShrinkStartPass": 40,
 					"clockMidPass": 100,
 					"clockMinPass": 200,
 					"numTeammates": 6,
 					"numOpponents": 5,
-					"minPassDistance": 1480.0,
-					"maxPassDistance": 2160.0,
+					"minPassDistance": 1620.0,
+					"maxPassDistance": 2790.0,
 					"spreadHalfAngle": 180.0,
 					"zoneLayout": true,
 					"zoneFrontAngle": 35.0,
 					"zoneMiddleAngle": 90.0,
 					"zoneBackAngle": 145.0,
 					"zoneHalfWidth": 15.0,
-					"minBotSpacing": 800.0,
+					"minBotSpacing": 980.0,
 					"tightMarkDistance": 200.0,
 					"looseMarkDistance": 750.0,
 					"friendlySpeed": 260.0,
@@ -1345,13 +1347,13 @@
 					"characters": {
 						"friends": [
 							{
-								"spawn": false,
+								"spawn": true,
 								"speedScale": 1.0,
 								"reactionScale": 1.0,
 								"reactionMin": 0.0
 							},
 							{
-								"spawn": false,
+								"spawn": true,
 								"speedScale": 1.0,
 								"reactionScale": 1.0,
 								"reactionMin": 0.0
@@ -1369,7 +1371,7 @@
 								"reactionMin": 0.0
 							},
 							{
-								"spawn": false,
+								"spawn": true,
 								"speedScale": 1.0,
 								"reactionScale": 1.0,
 								"reactionMin": 0.0
@@ -1377,13 +1379,13 @@
 						],
 						"enemies": [
 							{
-								"spawn": false,
+								"spawn": true,
 								"speedScale": 1.0,
 								"reactionScale": 1.0,
 								"reactionMin": 0.0
 							},
 							{
-								"spawn": false,
+								"spawn": true,
 								"speedScale": 1.0,
 								"reactionScale": 0.5,
 								"reactionMin": 0.0
@@ -1395,7 +1397,7 @@
 								"reactionMin": 0.2
 							},
 							{
-								"spawn": false,
+								"spawn": true,
 								"speedScale": 1.0,
 								"reactionScale": 0.5,
 								"reactionMin": 0.0
@@ -1409,8 +1411,8 @@
 						],
 						"f4": {
 							"wakesUp": true,
-							"wakeAfterMin": 1.5,
-							"wakeAfterMax": 4.0,
+							"wakeAfterMin": 0.75,
+							"wakeAfterMax": 1.5,
 							"runSpeedScale": 1.2,
 							"lookAhead": 400.0,
 							"repick": 0.5
@@ -1491,7 +1493,7 @@
 						"maxChanges": 3,
 						"maxStepsPerChange": 2,
 						"useLlm": true,
-						"modelPath": "assets/models/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+						"modelPath": "assets/models/Qwen3-0.6B-Q8_0.gguf",
 						"threads": 2,
 						"timeoutSeconds": 30.0,
 						"maxTokens": 749

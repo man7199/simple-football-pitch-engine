@@ -73,7 +73,11 @@ namespace ge
 		NumLevels = std::clamp(NumLevels, 1, 5);
 		NumLives = std::clamp(NumLives, 1, 9);
 		StartLevel = std::clamp(StartLevel, 1, NumLevels);
+		RecentreBeyond = std::max(RecentreBeyond, 0.f);
 		EndlessStartLevel = std::clamp(EndlessStartLevel, 1, NumLevels);
+		FreePlayLevel = std::clamp(FreePlayLevel, 1, NumLevels);
+		FreePlayLives = std::max(FreePlayLives, 1);
+		FreePlayTime = std::max(FreePlayTime, 0.5f);
 		NumTeammates = std::clamp(NumTeammates, 1, 11);
 		PlayerModelHeight = std::clamp(PlayerModelHeight, 0.f, 400.f);
 		PlayerModelTurn = WrapDegrees(PlayerModelTurn);
@@ -173,6 +177,10 @@ namespace ge
 
 	float GameManagerComponent::GetDecisionTime() const
 	{
+		if (m_FreePlay)
+		{
+			return FreePlayTime;
+		}
 		const float passes = (float)m_PassesPlayed;
 		const float startPass = (float)ClockShrinkStartPass;
 		const float midPass = std::max((float)ClockMidPass, startPass + 1.f);
@@ -441,7 +449,7 @@ namespace ge
 		ResetAgents();
 		SpawnPlayer(*scene);
 		m_Endless = false;
-		m_FreePlayEndless = false;
+		m_FreePlay = false;
 		if (DeadZoneComponent* zone = GetDeadZone())
 		{
 			zone->GetOwner()->SetActive(false);	// only on the pitch during an ENDLESS run
@@ -451,7 +459,7 @@ namespace ge
 			return;
 		}
 
-		m_LivesLeft = std::max(NumLives, 1);
+		m_LivesLeft = GetStartLives();
 		if (StartInMenu)
 		{
 			// Everything is ready; the main menu decides when it starts.
@@ -535,16 +543,19 @@ namespace ge
 		if (m_Endless) {
 			m_PassesPlayed = (std::clamp(EndlessStartLevel, 1, NumLevels) - 1) * BallsPerLevel;
 		}
+		else if (m_FreePlay)
+		{
+			m_PassesPlayed = (std::clamp(FreePlayLevel, 1, NumLevels) - 1) * BallsPerLevel;
+		}
 		m_PassesCompleted = 0;
-		m_LivesLeft = std::max(NumLives, 1);
+		m_LivesLeft = GetStartLives();
 		m_HolderFriend = -1;
 		m_HolderEnemy = -1;
 		m_Hud = DrillHudState();
-		m_FreePlayEndless = false;
 		++m_RunNumber;
 
 		// Both START GAME and ENDLESS start on the centre spot (the middle of the pitch), facing along
-		// it, wherever free play or the last run left him. The ball goes to his feet below.
+		// it, wherever the last run left him. The ball goes to his feet below.
 		if (PlayerComponent* player = GetPlayer(); player != nullptr && StartOnCentreSpot)
 		{
 			player->PlaceAt({ -HoldDistance, 0.f });
@@ -602,47 +613,9 @@ namespace ge
 
 	void GameManagerComponent::StartFreePlay()
 	{
-		if (!IsReady())
-		{
-			return;
-		}
-		// Nobody else on the pitch. The ball starts at the player's feet but is not held: kick it,
-		// chase it, dribble into it.
 		m_Endless = false;
-		m_FreePlayEndless = FreePlayEndless;
-		++m_RunNumber;
-		if (DeadZoneComponent* zone = GetDeadZone())
-		{
-			zone->StopRun();
-			zone->GetOwner()->SetActive(false);
-		}
-		PutBotsAway();
-		m_HolderFriend = -1;
-		m_HolderEnemy = -1;
-		PutBallAtPlayersFeet();
-		m_Hud = DrillHudState();
-		m_Hud.FreePlay = true;
-		// On the endless field: no edge, and between stands the stands repeat both ways (UpdateFreePlay
-		// keeps them round the player) with him and the ball between them.
-		if (m_FreePlayEndless && EndlessStands)
-		{
-			BuildStandRows();
-		}
-		ShowEndlessStands(m_FreePlayEndless && EndlessStands && !m_StandRows.empty());
-		if (m_EndlessStandsShown)
-		{
-			UpdateEndlessStands();
-		}
-		if (PlayerComponent* player = GetPlayer())
-		{
-			player->KnocksBall = true;
-			player->ClampToArea = !m_FreePlayEndless;
-			player->ClampToCorridor = m_EndlessStandsShown && m_HasCorridor;
-			player->CorridorSide = m_StandSide;
-			player->CorridorCentre = m_CorridorCentre;
-			player->CorridorHalfWidth = m_CorridorHalfWidth - kBarrierThickness;
-		}
-		SetState(State::FreePlay);
+		m_FreePlay = true;
+		RestartDrill();
 	}
 
 	void GameManagerComponent::ReturnToMenu()
@@ -663,7 +636,6 @@ namespace ge
 			zone->GetOwner()->SetActive(false);
 		}
 		ShowEndlessStands(false);
-		m_FreePlayEndless = false;
 		if (PlayerComponent* player = GetPlayer())
 		{
 			player->ClampToCorridor = false;
@@ -674,26 +646,6 @@ namespace ge
 		m_Hud.GameOver = false;
 		m_Hud.ResultMessageTimeLeft = 0.f;
 		SetState(State::InMenu);
-	}
-
-	void GameManagerComponent::UpdateFreePlay(float /*deltaSeconds*/)
-	{
-		// The endless field between stands: the stands follow the player, the ball stays out of them.
-		if (m_EndlessStandsShown)
-		{
-			UpdateEndlessStands();
-			KeepBallInCorridor();
-		}
-
-		// R fetches the ball, and so does losing it: off into the distance or out of the world.
-		const XMFLOAT3 ball = GetBallLocation();
-		const bool lost = ball.z < -300.f || Distance2D(Flat(ball), GetPlayerGround()) > 8000.f;
-		if (Input::Get().WasKeyPressed(kRestartKey) || lost)
-		{
-			PutBallAtPlayersFeet();
-		}
-		m_Hud.FreePlay = true;
-		m_Hud.Active = false;
 	}
 
 	// ---------------------------------------------------------------------------------------------
@@ -832,7 +784,13 @@ namespace ge
 		}
 		if (deltaSeconds <= 0.f)
 		{
-			return;	// paused (a menu is open)
+			// Paused (the editor's Pause, or a menu is open). The model answers in real time on its own
+			// thread, so its answer is still taken; it is applied when the next level starts, as always.
+			if (AiManagerComponent* ai = m_Endless ? FindAiManager() : nullptr)
+			{
+				m_Director.Update(*ai, *this);
+			}
+			return;
 		}
 		m_Time += deltaSeconds;
 
@@ -843,11 +801,6 @@ namespace ge
 
 		if (m_State == State::InMenu)
 		{
-			return;
-		}
-		if (m_State == State::FreePlay)
-		{
-			UpdateFreePlay(deltaSeconds);
 			return;
 		}
 
@@ -1354,6 +1307,7 @@ namespace ge
 			RetireChaser();
 			if (m_State != State::GameOver)
 			{
+				RecentrePlay(-1, -1);
 				LayoutBots(-1, -1);
 				GiveBallToPlayer(true);
 			}
@@ -1363,6 +1317,7 @@ namespace ge
 		LoseLife(reason);
 		if (m_State != State::GameOver)
 		{
+			RecentrePlay(-1, m_HolderEnemy);
 			LayoutBots(-1, m_HolderEnemy);
 			SetState(State::BotHasBall);
 		}
@@ -1389,6 +1344,7 @@ namespace ge
 				LoseLife(DrillMessage::TooSlow);
 				if (m_State != State::GameOver)
 				{
+					RecentrePlay(-1, -1);
 					LayoutBots(-1, -1);
 					GiveBallToPlayer(false);	// he still has it
 				}
@@ -1440,6 +1396,7 @@ namespace ge
 				LoseLife(DrillMessage::Intercepted);
 				if (m_State != State::GameOver)
 				{
+					RecentrePlay(-1, m_HolderEnemy);
 					LayoutBots(-1, m_HolderEnemy);
 					SetState(State::BotHasBall);
 				}
@@ -1452,6 +1409,7 @@ namespace ge
 				++m_PassesCompleted;
 				m_HolderFriend = bestFriend;
 				ShowResult(DrillMessage::PassCompleted, kGoodColor);
+				RecentrePlay(m_HolderFriend, -1);
 				LayoutBots(m_HolderFriend, -1);
 				SetState(State::BotHasBall);
 			}
@@ -1462,6 +1420,7 @@ namespace ge
 				if (m_State != State::GameOver)
 				{
 					// The ball is out on the pitch somewhere, so this is the one time it has to be fetched.
+					RecentrePlay(-1, -1);
 					LayoutBots(-1, -1);
 					GiveBallToPlayer(true);
 				}
@@ -1571,6 +1530,7 @@ namespace ge
 	void GameManagerComponent::StartFromMenu()
 	{
 		m_Endless = false;
+		m_FreePlay = false;
 		RestartDrill();
 	}
 
@@ -1582,6 +1542,7 @@ namespace ge
 			return;
 		}
 		m_Endless = true;
+		m_FreePlay = false;
 		RestartDrill();
 	}
 
@@ -1704,9 +1665,9 @@ namespace ge
 				originals.push_back(object->GetId());
 			}
 		}
-		// Enough copies for the longer of the two spans: ENDLESS (behind .. ahead) and free play (ahead both ways).
+		// Enough copies for the span, behind .. ahead.
 		const float length = prefab::GetStandLength();
-		const int copies = (int)std::ceil(std::max(StandsAhead + StandsBehind, 2.f * StandsAhead) / length) + 1;
+		const int copies = (int)std::ceil((StandsAhead + StandsBehind) / length) + 1;
 		for (const GameObject::Id id : originals)
 		{
 			const GameObject* original = scene->Find(id);
@@ -1810,16 +1771,10 @@ namespace ge
 		const float playerAlong = player.x * m_StandAxis.x + player.y * m_StandAxis.y;
 		const float length = prefab::GetStandLength();
 
-		// ENDLESS: the slots towards the run's back get StandsBehind, the ones towards its front
-		// StandsAhead. Free play has no front (he can go either way): StandsAhead both ways.
-		float from = playerAlong - StandsAhead;
-		float span = 2.f * StandsAhead;
-		if (m_Endless)
-		{
-			const bool forward = m_RunDirection.x * m_StandAxis.x + m_RunDirection.y * m_StandAxis.y >= 0.f;
-			from = forward ? playerAlong - StandsBehind : playerAlong - StandsAhead;
-			span = StandsAhead + StandsBehind;
-		}
+		// The slots towards the run's back get StandsBehind, the ones towards its front StandsAhead.
+		const bool forward = m_RunDirection.x * m_StandAxis.x + m_RunDirection.y * m_StandAxis.y >= 0.f;
+		const float from = forward ? playerAlong - StandsBehind : playerAlong - StandsAhead;
+		const float span = StandsAhead + StandsBehind;
 		for (const StandRow& row : m_StandRows)
 		{
 			const int total = (int)row.Copies.size();
@@ -1828,7 +1783,7 @@ namespace ge
 			{
 				continue;
 			}
-			// The copies this span does not need are hidden (BuildStandRows made enough for the longer one).
+			// The copies this span does not need are hidden.
 			for (int k = count; k < total; ++k)
 			{
 				if (GameObject* spare = scene->Find(row.Copies[(size_t)k]))
@@ -1953,12 +1908,12 @@ namespace ge
 	{
 		const int level = GetLevel();
 		m_Hud.Active = true;
-		m_Hud.FreePlay = false;
+		m_Hud.FreePlay = m_FreePlay;
 		m_Hud.GameOver = m_State == State::GameOver;
 		m_Hud.Level = level;
 		m_Hud.EndlessLevel = IsEndlessLevel();
 		m_Hud.LivesLeft = m_LivesLeft;
-		m_Hud.MaxLives = std::max(NumLives, 1);
+		m_Hud.MaxLives = GetStartLives();
 		m_Hud.PassesPlayed = m_PassesPlayed;
 		m_Hud.PassesCompleted = m_PassesCompleted;
 		m_Hud.OnTheClock = m_State == State::PlayerHasBall;
@@ -1982,6 +1937,62 @@ namespace ge
 	// ---------------------------------------------------------------------------------------------
 	// Layout: AFootballDrillManager::LayoutBots, the same maths
 	// ---------------------------------------------------------------------------------------------
+
+	void GameManagerComponent::RecentrePlay(int keepFriend, int keepEnemy)
+	{
+		PlayerComponent* player = GetPlayer();
+		if (m_Endless || !RecentreOnLayout || player == nullptr)
+		{
+			return;
+		}
+		const XMFLOAT2 from = GetPlayerGround();
+		if (std::hypot(from.x, from.y) <= std::max(RecentreBeyond, 1.f))
+		{
+			return;
+		}
+		// To the centre spot; or, when the bot with the ball is so far from him that the same offset would
+		// put that bot off the pitch (into the stand on the other side), as near to it as keeps him on.
+		GameObject* kept = nullptr;
+		if (keepFriend >= 0 && keepFriend < (int)m_Friends.size())
+		{
+			BotComponent* bot = GetBot(m_Friends[(size_t)keepFriend]);
+			kept = bot != nullptr ? bot->GetOwner() : nullptr;
+		}
+		else if (keepEnemy >= 0 && keepEnemy < (int)m_Enemies.size())
+		{
+			BotComponent* bot = GetBot(m_Enemies[(size_t)keepEnemy]);
+			kept = bot != nullptr ? bot->GetOwner() : nullptr;
+		}
+		XMFLOAT2 to = { 0.f, 0.f };
+		if (kept != nullptr)
+		{
+			const XMFLOAT3& position = kept->GetTransform().Position;
+			const XMFLOAT2 away = { position.x - from.x, position.y - from.y };
+			const XMFLOAT2 half = player->AreaHalfSize;
+			to.x = std::clamp(0.f, -half.x - away.x, half.x - away.x);
+			to.y = std::clamp(0.f, -half.y - away.y, half.y - away.y);
+		}
+		const XMFLOAT2 offset = { to.x - from.x, to.y - from.y };
+
+		// The same offset for everything that stays, and nobody turns or loses his speed: from the
+		// player's eyes they have not moved. Everybody else gets a new place right after this.
+		auto shift = [&offset](GameObject* object)
+		{
+			if (object != nullptr)
+			{
+				XMFLOAT3& position = object->GetTransform().Position;
+				position.x += offset.x;
+				position.y += offset.y;
+			}
+		};
+		shift(player->GetOwner());
+		if (BallComponent* ball = GetBall())
+		{
+			const XMFLOAT3 center = GetBallLocation();
+			ball->TeleportTo({ center.x + offset.x, center.y + offset.y, center.z });
+		}
+		shift(kept);
+	}
 
 	void GameManagerComponent::LayoutBots(int keepFriend, int keepEnemy)
 	{
@@ -3124,6 +3135,8 @@ namespace ge
 		out["hideSceneBots"] = HideSceneBots;
 		out["startInMenu"] = StartInMenu;
 		out["startOnCentreSpot"] = StartOnCentreSpot;
+		out["recentreOnLayout"] = RecentreOnLayout;
+		out["recentreBeyond"] = RecentreBeyond;
 		out["decisionTimeStart"] = DecisionTimeStart;
 		out["decisionTimeMid"] = DecisionTimeMid;
 		out["decisionTimeMin"] = DecisionTimeMin;
@@ -3169,7 +3182,9 @@ namespace ge
 		out["endlessStands"] = EndlessStands;
 		out["standsAhead"] = StandsAhead;
 		out["standsBehind"] = StandsBehind;
-		out["freePlayEndless"] = FreePlayEndless;
+		out["freePlayLevel"] = FreePlayLevel;
+		out["freePlayLives"] = FreePlayLives;
+		out["freePlayTime"] = FreePlayTime;
 		out["playerModel"] = PlayerModel;
 		out["hairModel"] = HairModel;
 		out["playerModelHeight"] = PlayerModelHeight;
@@ -3192,6 +3207,8 @@ namespace ge
 		ReadField(in, "hideSceneBots", HideSceneBots);
 		ReadField(in, "startInMenu", StartInMenu);
 		ReadField(in, "startOnCentreSpot", StartOnCentreSpot);
+		ReadField(in, "recentreOnLayout", RecentreOnLayout);
+		ReadField(in, "recentreBeyond", RecentreBeyond);
 		ReadField(in, "decisionTimeStart", DecisionTimeStart);
 		ReadField(in, "decisionTimeMid", DecisionTimeMid);
 		ReadField(in, "decisionTimeMin", DecisionTimeMin);
@@ -3245,7 +3262,9 @@ namespace ge
 		ReadField(in, "endlessStands", EndlessStands);
 		ReadField(in, "standsAhead", StandsAhead);
 		ReadField(in, "standsBehind", StandsBehind);
-		ReadField(in, "freePlayEndless", FreePlayEndless);
+		ReadField(in, "freePlayLevel", FreePlayLevel);
+		ReadField(in, "freePlayLives", FreePlayLives);
+		ReadField(in, "freePlayTime", FreePlayTime);
 		ReadField(in, "playerModel", PlayerModel);
 		ReadField(in, "hairModel", HairModel);
 		ReadField(in, "playerModelHeight", PlayerModelHeight);

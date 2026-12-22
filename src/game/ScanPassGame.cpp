@@ -315,7 +315,7 @@ namespace ge
 			"Hold left click, let go  charge (0.5 s doubles the power) and kick; look level for a ground\r\n"
 			"                         pass, look up to lift it\r\n"
 			"Q / E                    glance left / right (scan); a pass goes where you look\r\n"
-			"R                        try again when out of lives; in free play, the ball back to you\r\n"
+			"R                        try again when out of lives\r\n"
 			"Esc                      menu (EXIT GAME quits)\r\n";
 	}
 
@@ -440,7 +440,7 @@ namespace ge
 				inputs.MemoryCenter = player->GetGroundPosition();
 			}
 
-			// ENDLESS and endless free play: the field has no edge, and between stands the grass only
+			// ENDLESS: the field has no edge, and between stands the grass only
 			// grows between their fronts.
 			if (manager->IsEndlessField())
 			{

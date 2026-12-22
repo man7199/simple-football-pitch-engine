@@ -44,8 +44,8 @@ namespace ge
 	/** Everything the HUD needs to draw (FFootballDrillHudState). Rebuilt by the manager every frame. */
 	struct DrillHudState
 	{
-		bool Active = false;			// the drill is running (not the menu, not free play)
-		bool FreePlay = false;			// free play: no bots, no score, the ball is free to kick and chase
+		bool Active = false;			// the drill is running (not the menu)
+		bool FreePlay = false;			// this run is FREE PLAY (the drill with its own level, lives and clock)
 		bool GameOver = false;
 		int Level = 0;					// counting from 0
 		bool EndlessLevel = false;		// the last level, which never ends
@@ -100,9 +100,8 @@ namespace ge
 	 * the bots out, decides receptions, interceptions, tackles and steals (an opponent only cuts out a
 	 * ball it is aware of), and counts lives.
 	 *
-	 * Free play: no bots and no score, the ball is loose to kick, chase and dribble. R fetches it.
- * With FreePlayEndless (an engine addition) it is on ENDLESS's field: no edge and no painted lines,
- * and between stands the stands repeat both ways, with the player and the ball kept between them.
+	 * Free play: the same drill to practise in, with its own start level, lives and time on the ball
+	 * (FreePlayLevel, FreePlayLives, FreePlayTime).
 	 *
 	 * ENDLESS (an engine addition, not in the UE game): the same drill on a field that never ends,
 	 * with the dead zone (DeadZone slot) following at a constant speed from behind. Team-mates stand in
@@ -125,8 +124,7 @@ namespace ge
 			BallInPlay,		// the player's pass is travelling
 			BotHasBall,		// a bot controls it before passing back
 			Returning,		// the pass back is travelling
-			GameOver,
-			FreePlay
+			GameOver
 		};
 
 		const char* GetTypeName() const override { return "Game Manager"; }
@@ -154,8 +152,8 @@ namespace ge
 		/** ENDLESS: a fresh run with the dead zone behind the player, along the way he faces. */
 		void StartEndless();
 		bool IsEndlessRun() const { return m_Endless && m_State != State::InMenu && m_State != State::NotStarted; }
-		/** The field never ends: an ENDLESS run, or FREE PLAY with FreePlayEndless. */
-		bool IsEndlessField() const { return IsEndlessRun() || (m_State == State::FreePlay && m_FreePlayEndless); }
+		/** The field never ends: an ENDLESS run. */
+		bool IsEndlessField() const { return IsEndlessRun(); }
 		/** The dead zone in the slot, or null. */
 		DeadZoneComponent* GetDeadZone() const;
 		/**
@@ -168,7 +166,7 @@ namespace ge
 		bool GetRunHeading(float& degrees) const;
 		/** Counts up whenever a run starts, so the grass can forget the last one's footprints. */
 		int GetRunNumber() const { return m_RunNumber; }
-		/** FREE PLAY: the bots go, the ball is put at the player's feet, loose (on the endless field with FreePlayEndless). */
+		/** FREE PLAY: START GAME's drill from FreePlayLevel, with FreePlayLives and FreePlayTime. */
 		void StartFreePlay();
 		/** Back to the main menu: the run ends, everything waits. */
 		void ReturnToMenu();
@@ -203,9 +201,17 @@ namespace ge
 		int NumLives = 3;
 		int StartLevel = 1;					// engine addition, for testing the later levels (1 .. NumLevels)
 		int EndlessStartLevel = 5;
+		// FREE PLAY: the same drill, to practise in.
+		int FreePlayLevel = 5;
+		int FreePlayLives = 1000;
+		float FreePlayTime = 1000.f;		// s on the ball for every pass; it does not shrink
 		bool HideSceneBots = true;			// hide the bots placed in the editor (the templates too) while playing
 		bool StartInMenu = true;			// open on the main menu; off: straight into the drill
 		bool StartOnCentreSpot = true;		// START GAME and ENDLESS put the player on the centre spot, facing along the pitch (+X)
+		// START GAME: before the bots take new places, the player (with the ball and the bot who has it) is
+		// moved back to the centre spot, all by the same offset, so the new places are never in the stands.
+		bool RecentreOnLayout = true;
+		float RecentreBeyond = 0.f;			// cm from the centre spot; nearer than this he is left where he is
 
 		// Clock: DecisionTimeStart until ClockShrinkStartPass passes, then down to Mid by ClockMidPass and Min by ClockMinPass.
 		float DecisionTimeStart = 3.f;
@@ -347,9 +353,6 @@ namespace ge
 		float StandsAhead = 120000.f;			// cm of stand kept ahead of the player: far enough that the copy
 												// moved up from behind appears where the stand is a few pixels tall
 		float StandsBehind = 8000.f;			// cm of stand kept behind him
-		// FREE PLAY on the endless field too (no edge, no lines; between stands, stands both ways
-		// StandsAhead far, since the player can go either way). Off: free play on the pitch.
-		bool FreePlayEndless = true;
 
 		// ---- Player model (engine addition): a glTF file the bots wear instead of the code-built
 		// figure, bent by the same poses (game/PlayerModel, FigureSkin). Empty: the figure. ----
@@ -406,6 +409,8 @@ namespace ge
 		void SetBotActive(BotSlot& slot, bool active);
 		void PutBotsAway();
 		void LayoutBots(int keepFriend, int keepEnemy);
+		/** Not in ENDLESS: moves the player, the ball and the kept bot together, the player to the centre spot. */
+		void RecentrePlay(int keepFriend, int keepEnemy);
 		void UpdateState(float deltaSeconds);
 		/** The bots think (FootballAi) and are handed their decisions (AFootballDrillManager::UpdateBots, now AI). */
 		void UpdateBots(float deltaSeconds);
@@ -430,7 +435,6 @@ namespace ge
 		void RefreshAgentTrees();
 		/** Has that opponent seen this pass (the ball moving, just now)? Only then can it cut it out. */
 		bool IsAwareOfBall(const BotSlot& enemy) const;
-		void UpdateFreePlay(float deltaSeconds);
 		void UpdateHudState(float deltaSeconds);
 		/** ENDLESS: moves the zone and everybody's places forward, ends the run in the zone. */
 		void UpdateEndless(float deltaSeconds);
@@ -451,8 +455,7 @@ namespace ge
 		/** ENDLESS: the copies instead of the stands; otherwise the stands. */
 		void ShowEndlessStands(bool endless);
 		/**
-		 * Moves the copies so they cover StandsBehind .. StandsAhead around the player (ENDLESS), or
-		 * StandsAhead both ways (free play). Copies the span does not need are hidden.
+		 * Moves the copies so they cover StandsBehind .. StandsAhead around the player.
 		 */
 		void UpdateEndlessStands();
 		/** Pulls a point on the ground inside the corridor, margin cm from the stands' fronts. */
@@ -479,6 +482,8 @@ namespace ge
 		void ShowResult(DrillMessage message, const DirectX::XMFLOAT3& color, int livesLeftToShow = -1);
 		void SetState(State state);
 
+		/** Lives at the start of this run. */
+		int GetStartLives() const { return std::max(m_FreePlay ? FreePlayLives : NumLives, 1); }
 		int GetTier() const { return m_PassesPlayed / (BallsPerLevel > 0 ? BallsPerLevel : 1); }
 		bool IsMovingLevel() const { return GetLevel() >= 1; }
 		bool IsEveryoneMarkedLevel() const { return GetLevel() >= 3; }
@@ -560,7 +565,7 @@ namespace ge
 		int m_LastPasserFriend = -1;
 		bool m_HolderKickStarted = false;	// the bot with the ball has started his kick animation
 		bool m_Endless = false;
-		bool m_FreePlayEndless = false;		// this free play is on the endless field
+		bool m_FreePlay = false;			// this run is FREE PLAY
 		std::vector<StandRow> m_StandRows;
 		bool m_StandsBuilt = false;
 		bool m_EndlessStandsShown = false;

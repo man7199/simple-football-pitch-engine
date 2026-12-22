@@ -497,13 +497,6 @@ namespace ge
 			}
 		}
 
-		if (state.FreePlay)
-		{
-			// Just a reminder of the keys in the corner; nothing is counted.
-			DrawLabel("FREE PLAY   no bots, no score      R: ball to your feet      Esc: main menu", kCornerTextColor,
-				kMargin * m_UiScale, kMargin * m_UiScale, MediumFont(TextSize()));
-		}
-
 		if (state.Active)
 		{
 			DrawScore(state);
@@ -649,6 +642,12 @@ namespace ge
 		const float y = top + labelHeight + 6.f * m_UiScale;
 
 		const int maxLives = std::max(state.MaxLives, 1);
+		if (maxLives > 9)
+		{
+			// Too many for boxes (FREE PLAY): the number.
+			DrawRightAlignedText(std::to_string(state.LivesLeft), kCornerTextColor, right, y, MediumFont(TextSize()));
+			return;
+		}
 		const float left = right - (float)maxLives * size - (float)(maxLives - 1) * gap;
 		for (int i = 0; i < maxLives; ++i)
 		{
@@ -691,6 +690,10 @@ namespace ge
 		const float y = kMargin * m_UiScale;
 		std::string line = "LEVEL " + std::to_string(state.Level + 1) + "   " + GetStageName(state.Level, state.EndlessLevel)
 			+ "      PASSES " + std::to_string(state.PassesCompleted);
+		if (state.FreePlay)
+		{
+			line = "FREE PLAY      " + line;
+		}
 		if (state.EndlessRun)
 		{
 			char distance[32];
