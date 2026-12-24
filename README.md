@@ -126,3 +126,21 @@ Per-user settings are saved to `Saved/EngineSettings.json`: the camera and panel
 | R | Reload shaders (outside play mode) |
 | V | VSync on / off |
 | H | Print the controls to the log |
+
+## Credits
+
+### Assets
+
+- Player model: [Universal Base Characters](https://quaternius.com/packs/universalbasecharacters.html) by Quaternius (CC0).
+
+### Libraries
+
+- [Dear ImGui](https://github.com/ocornut/imgui) (MIT)
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT)
+- [cgltf](https://github.com/jkuhlmann/cgltf) (MIT)
+- [nlohmann/json](https://github.com/nlohmann/json) (MIT)
+
+### References
+
+- Eric Wohllaib, "Procedural Grass in 'Ghost of Tsushima'", GDC 2021: the basis of the grass system
+- Krzysztof Narkowicz's fit of the ACES curve: tone mapping
