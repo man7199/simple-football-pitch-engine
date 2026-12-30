@@ -15,11 +15,14 @@ namespace ge
 	 *
 	 *   Levels          how sharp the opponents are on each level (football::AiProfile)
 	 *   Characters      a random character for every bot, for the run (F1-F4, E1-E4): which ones
-	 *                   layouts use, each one's speed and reaction; the F4 waking up; the ENDLESS chaser
+	 *                   layouts use, each one's speed and reaction; the F4 waking up; the ENDLESS chaser;
+	 *                   the presser who takes the player on one against one (PresserSettings)
+	 *   Fake pass       how well the player's fake passes work (right mouse while charging, FakePassSettings)
+	 *   Premier League data  on level 5, every bot with a real player's top speed or reaction time (LeagueSettings)
 	 *   Tackles         the opponents' telegraphed tackles (football::TackleSettings)
 	 *   Sneak and steal opponents creeping up behind a player who has not looked at them (SneakSettings)
 	 *   Team-mates      cutting into space when the man marking them looks away (CutSettings)
-	 *   Endless AI director  every few ENDLESS levels, the opponents made harder where the player is weakest
+	 *   AI director     every few rounds, the opponents made harder where the player is weakest (level 5, ENDLESS)
 	 *   Marking         opponents braking in time to stop on their spot (MarkingSettings)
 	 *   Listening       a marker hears his man's change of run a moment later (ListenSettings)
 	 *   Crossing runs   two team-mates close together swap places through each other (CrossSettings)
@@ -66,7 +69,10 @@ namespace ge
 		float LaneBlockerDistance = 200.f;
 		football::ArmsCrossedSettings ArmsCrossed;
 		football::ChaserSettings Chaser;
-		/** A character's settings (the chaser's reaction comes from ChaserSettings). */
+		football::PresserSettings Presser;
+		football::FakePassSettings FakePasses;
+		football::LeagueSettings League;
+		/** A character's settings (the chaser's and the presser's reactions come from their own settings). */
 		football::CharacterSettings GetCharacter(bool opponent, int type) const;
 		/** What a character does, in a sentence or two (for the inspector). */
 		static const char* GetDescription(bool opponent, int type);

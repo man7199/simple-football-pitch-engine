@@ -23,6 +23,8 @@ namespace ge
 	 *   How to play   keyboard and mouse diagram with a colour legend
 	 *   Playing       crosshair, aim marker (predicted path and where the ball stops), power bar,
 	 *                 score and level, lives, the clock while on the ball, result messages, game over
+	 *   Position      START GAME and FREE PLAY: a pitch with the 4-3-3; a click on a place starts the game
+	 *   Upgrade       cards to choose from (football::RunUpgrades), 1 / 2 / 3 or a click; it comes up by itself
 	 *   Confirm exit  Esc while playing: back to the main menu, or keep playing
 	 *
 	 * The menus pause the game, as in UE. The editor asks GetScreen() to know whether the game has
@@ -35,6 +37,8 @@ namespace ge
 		{
 			MainMenu,
 			HowToPlay,
+			ChoosePosition,
+			ChooseUpgrade,
 			Playing,
 			ConfirmExit
 		};
@@ -67,7 +71,11 @@ namespace ge
 
 		void DrawMainMenu(GameManagerComponent& manager);
 		void DrawHowToPlay(GameManagerComponent& manager);
+		void DrawChoosePosition(GameManagerComponent& manager);
+		/** START GAME / FREE PLAY: first the position, if the Game Manager asks for one. */
+		void StartOrChoosePosition(GameManagerComponent& manager, bool freePlay);
 		void DrawConfirmExit(GameManagerComponent& manager);
+		void DrawChooseUpgrade(GameManagerComponent& manager, bool keysAllowed);
 		void DrawGameplay(const PlayerComponent* player, const DrillHudState& state);
 		void DrawKeyboardDiagram(float left, float top, float keySize, float& outWidth, float& outHeight);
 		void DrawMouseDiagram(float left, float top, float width, float height);
@@ -90,6 +98,8 @@ namespace ge
 		void DrawLabel(const std::string& text, unsigned color, float x, float y, float pixelSize);
 		float DrawCenteredText(const std::string& text, unsigned color, float centerX, float y, float pixelSize);
 		float DrawRightAlignedText(const std::string& text, unsigned color, float rightX, float y, float pixelSize);
+		/** Left-aligned, broken into lines no wider than width. */
+		void DrawWrappedText(const std::string& text, unsigned color, float x, float y, float width, float pixelSize);
 		float MeasureWidth(const std::string& text, float pixelSize) const;
 		/** World point to window pixels with this frame's camera. False when it is behind the camera. */
 		bool Project(const DirectX::XMFLOAT3& world, float& outX, float& outY) const;
@@ -106,7 +116,9 @@ namespace ge
 		ImFont* m_Font = nullptr;
 		ImDrawList* m_Draw = nullptr;
 		Screen m_Screen = Screen::MainMenu;
+		double m_ScreenOpened = 0.0;		// ImGui's clock when it was opened
 		bool m_ExitRequested = false;
+		bool m_PositionForFreePlay = false;	// what the position screen starts
 
 		// This frame.
 		const Camera* m_Camera = nullptr;

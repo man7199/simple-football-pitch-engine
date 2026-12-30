@@ -2,6 +2,8 @@
 
 #include "ai/TreeLibrary.h"
 #include "game/BallComponent.h"
+#include "game/BotComponent.h"
+#include "game/LeagueData.h"
 
 #include <algorithm>
 #include <cmath>
@@ -110,6 +112,7 @@ namespace ge::football
 		case EnemyType::Shadow: return "E3 hides behind";
 		case EnemyType::Sneak: return "E4 sneaks up";
 		case EnemyType::Chaser: return "chaser";
+		case EnemyType::Presser: return "presser";
 		default: return "plain";
 		}
 	}
@@ -169,6 +172,7 @@ namespace ge::football
 			context.Board.Set(keys::MoveTarget, target);
 			context.Board.Set(keys::MoveSpeed, speed);
 			context.Board.Erase(keys::SlowFrom);
+			context.Board.Erase(keys::FaceWhileMoving);
 		}
 
 		void Stand(TickContext& context)
@@ -176,6 +180,7 @@ namespace ge::football
 			context.Board.Erase(keys::MoveTarget);
 			context.Board.Erase(keys::MoveSpeed);
 			context.Board.Erase(keys::SlowFrom);
+			context.Board.Erase(keys::FaceWhileMoving);
 		}
 
 		void FaceAndLook(TickContext& context, const XMFLOAT2& target)
@@ -312,6 +317,200 @@ namespace ge::football
 			return Status::Running;
 		}
 
+		// ---- Running for the ball: used by a real pass and by a fake one ----
+
+		bool IsPresser(const BotFacts& me) { return (EnemyType)me.Type == EnemyType::Presser; }
+
+		/**
+		 * His speed going for a ball. With a top speed of his own (LeagueSettings) that is it: every move is
+		 * scaled by how far it is off the average (GameManagerComponent::UpdateBots), so he is told the average.
+		 */
+		float GetSprintSpeed(const World& world, const BotFacts& me)
+		{
+			if (me.TopSpeed > 0.f)
+			{
+				return league::kAverageTopSpeed;
+			}
+			const float sprint = world.EnemySpeed * 1.25f;
+			return IsPresser(me) ? std::max(sprint, world.Presser.Speed) : sprint;
+		}
+
+		/** Seconds he needs to run distance towards a point, going for a ball. */
+		float GetSprintTime(const World& world, const BotFacts& me, const XMFLOAT2& to, float distance)
+		{
+			if (me.TopSpeed <= 0.f)
+			{
+				return distance / (GetSprintSpeed(world, me) * world.EnemyPace);
+			}
+			// Flat out he spends most of a short run getting up to speed, from the way he is moving now.
+			constexpr float acceleration = BotComponent::kMaxAcceleration;
+			const float topSpeed = me.TopSpeed * world.EnemyPace;
+			const XMFLOAT2 way = Normalized({ to.x - me.Position.x, to.y - me.Position.y });
+			const float speed = std::min(me.Velocity.x * way.x + me.Velocity.y * way.y, topSpeed);
+			const float untilFlatOut = (topSpeed * topSpeed - speed * speed) / (2.f * acceleration);
+			if (distance <= untilFlatOut)
+			{
+				return (std::sqrt(speed * speed + 2.f * acceleration * distance) - speed) / acceleration;
+			}
+			return (topSpeed - speed) / acceleration + (distance - untilFlatOut) / topSpeed;
+		}
+
+		/**
+		 * The earliest point on a ball's path that he can reach before it does, within his InterceptRange.
+		 * Uses the ball's own roll model, so the slowing ball is accounted for: a hard pass is hard to
+		 * catch, a weak one is not. late: seconds the ball has been on its way already. False: none.
+		 */
+		bool FindPointToCutOut(const World& world, const BotFacts& me, const XMFLOAT2& from, const XMFLOAT2& velocity, float late, XMFLOAT2& out)
+		{
+			const float speed = std::hypot(velocity.x, velocity.y);
+			if (speed < 1.f)
+			{
+				return false;
+			}
+			const XMFLOAT2 direction = { velocity.x / speed, velocity.y / speed };
+
+			for (float along = 0.f; along < 4500.f; along += 60.f)
+			{
+				float ballTime = along / speed;
+				if (world.BallModel != nullptr)
+				{
+					const float speedThere = world.BallModel->GetSpeedAfter(speed, along);
+					if (speedThere <= 1.f)
+					{
+						break;	// it stops before here
+					}
+					ballTime = world.BallModel->GetRollTime(speed, speedThere);
+				}
+				const XMFLOAT2 point = { from.x + direction.x * along, from.y + direction.y * along };
+				const float run = std::max(Distance(me.Position, point) - world.EnemyReach * 0.8f, 0.f);
+				if (run > world.Profile.InterceptRange || !world.IsPlayable(point, 0.f))
+				{
+					continue;	// too far off, or the ball is on its way into the stands
+				}
+				if (GetSprintTime(world, me, point, run) + 0.1f + late <= ballTime)
+				{
+					out = point;
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// ---- The player's fake pass (right mouse while charging) ----
+
+		/** This close to the ball he jumps in front of a pass; from further off he runs to cut it out. */
+		constexpr float kInFrontOfTheBall = 450.f;
+
+		/** He is going for a fake pass: he has not seen through it yet. */
+		bool IsFooled(TickContext& context)
+		{
+			return context.Time < (double)context.Board.Get<float>(keys::FooledUntil, -1.0e9f);
+		}
+
+		/**
+		 * News of a fake pass reaches him his reaction time after it, if he was looking: then, once per
+		 * fake, he takes it for a pass or he does not. If he does, FakePoint is where he goes to stop it: near
+		 * the ball, the spot of its line nearest to him (behind the player's back there is nothing to
+		 * stop); further off, where he could still have cut it out (nowhere: it is none of his business).
+		 */
+		void NoticeFakePass(TickContext& context)
+		{
+			const World& world = GetWorld(context);
+			const BotFacts* me = GetMe(context);
+			const FakePass& fake = world.Fake;
+			ai::Blackboard& board = context.Board;
+			const float reaction = context.Self.Senses.Settings.ReactionTime;
+			if (me == nullptr || fake.Count == board.Get<int>("FakeNoticed", 0) || context.Time - fake.Time < (double)reaction)
+			{
+				return;	// none, an old one, or he cannot have seen it yet
+			}
+			board.Set("FakeNoticed", fake.Count);
+			const ai::KnownStimulus* player = context.Self.Senses.Find(world.PlayerId);
+			if (!world.FakePasses.Enabled || context.Time - fake.Time > (double)reaction + 0.5 || player == nullptr || context.Time - player->LastSeenTime > 0.1)
+			{
+				return;	// off, long over, or he was looking elsewhere (at his man): nothing happened that he knows of
+			}
+			const float chance = (IsPresser(*me) ? world.Presser.FallsForFake : world.FakePasses.Chance)
+				* std::pow(world.FakePasses.AgainScale, (float)std::max(fake.OnThisBall - 1, 0));
+			if (Random(context, 0.f, 1.f) >= chance)
+			{
+				return;	// he reads it
+			}
+
+			XMFLOAT2 point = {};
+			const XMFLOAT2 way = Normalized(fake.Velocity);
+			const XMFLOAT2 toMe = { me->Position.x - fake.From.x, me->Position.y - fake.From.y };
+			const float distance = std::hypot(toMe.x, toMe.y);
+			if (distance < kInFrontOfTheBall)
+			{
+				const float along = toMe.x * way.x + toMe.y * way.y;
+				if (along < -0.2f * distance)
+				{
+					return;
+				}
+				const float out = std::clamp(along, 150.f, 400.f);
+				point = { fake.From.x + way.x * out, fake.From.y + way.y * out };
+			}
+			else if (!FindPointToCutOut(world, *me, fake.From, fake.Velocity, reaction, point))
+			{
+				return;
+			}
+			const float until = (float)context.Time + Random(context, world.FakePasses.FooledMin, std::max(world.FakePasses.FooledMax, world.FakePasses.FooledMin));
+			board.Set("FakePoint", point);
+			board.Set(keys::FooledUntil, until);
+			if (board.Has("StepOutUntil"))
+			{
+				board.Set("StepOutUntil", until);	// an E3 who sees through it goes back into hiding
+			}
+		}
+
+		/**
+		 * For the ones who wait for the player to start charging a kick (the E3, the presser): he is, and it
+		 * is worth moving for. The first time on a ball it always is; after a fake or more on the same ball they
+		 * do not trust it as much (AgainScale each, once per charge), and wait for the ball itself.
+		 */
+		bool BelievesTheCharge(TickContext& context)
+		{
+			const World& world = GetWorld(context);
+			ai::Blackboard& board = context.Board;
+			if (!world.PlayerCharging)
+			{
+				return false;
+			}
+			const float started = (float)(context.Time - (double)world.PlayerChargingFor);
+			if (std::fabs(board.Get<float>("ChargeStarted", -1.0e9f) - started) > 0.02f)
+			{
+				// A new charge.
+				const int fakes = world.FakePasses.Enabled ? world.Fake.OnThisBall : 0;
+				board.Set("ChargeStarted", started);
+				board.Set("ChargeBelieved", fakes <= 0 || Random(context, 0.f, 1.f) < std::pow(world.FakePasses.AgainScale, (float)fakes));
+			}
+			return board.Get<bool>("ChargeBelieved");
+		}
+
+		/** Going for a fake pass (until he sees through it, or the player plays a real one he sees). */
+		bool IsFooledByFakePass(TickContext& context)
+		{
+			NoticeFakePass(context);
+			const World& world = GetWorld(context);
+			const BotFacts* me = GetMe(context);
+			return me != nullptr && IsFooled(context) && (world.CurrentPhase == Phase::PlayerHasBall || world.CurrentPhase == Phase::BallInPlay)
+				&& (world.Moving || world.Endless || IsPresser(*me));
+		}
+
+		Status GoForTheFake(TickContext& context)
+		{
+			const World& world = GetWorld(context);
+			const BotFacts* me = GetMe(context);
+			if (me == nullptr)
+			{
+				return Status::Failure;
+			}
+			MoveTo(context, context.Board.Get<XMFLOAT2>("FakePoint"), GetSprintSpeed(world, *me));
+			FaceAndLook(context, BelievedBall(context));
+			return Status::Running;
+		}
+
 		// ---- 0. Tackle (only while the player has the ball) ----
 
 		TacklePhase GetTacklePhase(TickContext& context)
@@ -345,6 +544,21 @@ namespace ge::football
 			context.Board.Set("TackleStart", (float)context.Time);
 			context.Board.Set("TackleFake", fake);
 			context.Board.Set("TackleWindUp", world.Tackles.GetWindUp(world.Level, world.LevelCount));
+			context.Board.Erase("DiveAtFake");
+		}
+
+		/** Told what to do by the AI debugger (his legs are not his): no attack, and the one he is in is off. */
+		bool IsOrderedNotToAttack(TickContext& context)
+		{
+			const BotFacts* me = GetMe(context);
+			if (me == nullptr || !me->Ordered)
+			{
+				return false;
+			}
+			SetTacklePhase(context, TacklePhase::None);
+			context.Board.Erase(keys::SneakPhase);
+			context.Board.Erase(keys::LungeVelocity);
+			return true;
 		}
 
 		/**
@@ -354,6 +568,10 @@ namespace ge::football
 		 */
 		bool ShouldTackle(TickContext& context)
 		{
+			if (IsOrderedNotToAttack(context))
+			{
+				return false;
+			}
 			// A sneak's poke is the sneak's own business (it uses TacklePhase::Steal); one that commits
 			// to a tackle has stopped sneaking first.
 			if (context.Board.Has(keys::SneakPhase))
@@ -439,7 +657,13 @@ namespace ge::football
 
 			if (t < windUp)
 			{
-				// The tell: low, weight forward, eyes on the man. He hardly moves.
+				// The tell: low, weight forward, eyes on the man. He hardly moves. Falling for a fake pass now
+				// sends his lunge its way.
+				NoticeFakePass(context);
+				if (IsFooled(context))
+				{
+					context.Board.Set("DiveAtFake", true);
+				}
 				SetTacklePhase(context, TacklePhase::WindUp);
 				Stand(context);
 				FaceAndLook(context, player);
@@ -462,10 +686,12 @@ namespace ge::football
 			}
 			if (t < windUp + tackles.LungeTime)
 			{
-				// The lunge: straight at where he expects the player to be, the direction fixed when it starts.
+				// The lunge: straight at where he expects the player to be (or in front of the pass he expects,
+				// when that was a fake), the direction fixed when it starts.
 				if (GetTacklePhase(context) != TacklePhase::Lunge)
 				{
-					const XMFLOAT2 ahead = Flat(context.Self.Senses.Predict(world.PlayerId, context.Time, 0.15f));
+					const XMFLOAT2 ahead = context.Board.Get<bool>("DiveAtFake") ? context.Board.Get<XMFLOAT2>("FakePoint")
+						: Flat(context.Self.Senses.Predict(world.PlayerId, context.Time, 0.15f));
 					context.Board.Set("TackleDirection", Normalized({ ahead.x - me->Position.x, ahead.y - me->Position.y }));
 				}
 				SetTacklePhase(context, TacklePhase::Lunge);
@@ -554,6 +780,7 @@ namespace ge::football
 			const World& world = GetWorld(context);
 			const BotFacts* me = GetMe(context);
 			const bool inPlay = world.CurrentPhase == Phase::PlayerHasBall || world.CurrentPhase == Phase::Returning;
+			const bool ordered = IsOrderedNotToAttack(context);
 			if (GetSneakPhase(context) != SneakPhase::None)
 			{
 				if (me == nullptr || !inPlay || me->StandDown)
@@ -570,7 +797,7 @@ namespace ge::football
 				return false;
 			}
 			NoteLookedAt(context, *me);
-			if (!inPlay || !world.Sneak.Enabled || (!world.Moving && !world.Endless) || GetTacklePhase(context) != TacklePhase::None)
+			if (ordered || !inPlay || !world.Sneak.Enabled || (!world.Moving && !world.Endless) || GetTacklePhase(context) != TacklePhase::None)
 			{
 				return false;
 			}
@@ -813,11 +1040,7 @@ namespace ge::football
 			return BelievedBall(context);
 		}
 
-		/**
-		 * The earliest point on the ball's path (as the agent saw it) that it can reach before the ball
-		 * does, within its InterceptRange. Uses the ball's own roll model, so the slowing ball is
-		 * accounted for: a hard pass is hard to catch, a weak one is not.
-		 */
+		/** The earliest point on the ball's path (as the agent saw it) that it can reach before the ball does. */
 		Status FindInterceptPoint(TickContext& context)
 		{
 			const World& world = GetWorld(context);
@@ -832,46 +1055,24 @@ namespace ge::football
 			}
 			const XMFLOAT2 from = seen ? Flat(context.Self.Senses.Predict(world.BallId, context.Time, 0.6f)) : Flat(world.Ball);
 			const XMFLOAT2 velocity = seen ? XMFLOAT2{ ball->Velocity.x, ball->Velocity.y } : XMFLOAT2{ world.BallVelocity.x, world.BallVelocity.y };
-			const float speed = std::hypot(velocity.x, velocity.y);
-			if (speed < 1.f)
+			XMFLOAT2 point = {};
+			if (!FindPointToCutOut(world, *me, from, velocity, 0.f, point))
 			{
+				context.Board.Erase("InterceptPoint");
 				return Status::Failure;
 			}
-			const XMFLOAT2 direction = { velocity.x / speed, velocity.y / speed };
-			const float sprint = world.EnemySpeed * 1.25f;
-
-			for (float along = 0.f; along < 4500.f; along += 60.f)
-			{
-				float ballTime = along / speed;
-				if (world.BallModel != nullptr)
-				{
-					const float speedThere = world.BallModel->GetSpeedAfter(speed, along);
-					if (speedThere <= 1.f)
-					{
-						break;	// it stops before here
-					}
-					ballTime = world.BallModel->GetRollTime(speed, speedThere);
-				}
-				const XMFLOAT2 point = { from.x + direction.x * along, from.y + direction.y * along };
-				const float run = std::max(Distance(me->Position, point) - world.EnemyReach * 0.8f, 0.f);
-				if (run > world.Profile.InterceptRange)
-				{
-					continue;
-				}
-				if (run / sprint + 0.1f <= ballTime)
-				{
-					context.Board.Set("InterceptPoint", point);
-					return Status::Success;
-				}
-			}
-			context.Board.Erase("InterceptPoint");
-			return Status::Failure;
+			context.Board.Set("InterceptPoint", point);
+			return Status::Success;
 		}
 
 		Status SprintToBallPath(TickContext& context)
 		{
-			const World& world = GetWorld(context);
-			MoveTo(context, context.Board.Get<XMFLOAT2>("InterceptPoint"), world.EnemySpeed * 1.25f);
+			const BotFacts* me = GetMe(context);
+			if (me == nullptr)
+			{
+				return Status::Failure;
+			}
+			MoveTo(context, context.Board.Get<XMFLOAT2>("InterceptPoint"), GetSprintSpeed(GetWorld(context), *me));
 			FaceAndLook(context, BallToWatch(context));
 			return Status::Running;
 		}
@@ -961,7 +1162,7 @@ namespace ge::football
 			// E3: the passer starts charging a kick: he steps out into the lane at once (no reaction time:
 			// he is waiting for it) and stays there a moment after the charge ends.
 			const BotFacts* me = GetMe(context);
-			if (me != nullptr && (EnemyType)me->Type == EnemyType::Shadow && GetWorld(context).PlayerCharging)
+			if (me != nullptr && (EnemyType)me->Type == EnemyType::Shadow && BelievesTheCharge(context))
 			{
 				context.Board.Set("StepOutUntil", (float)context.Time + 1.5f);
 			}
@@ -983,6 +1184,19 @@ namespace ge::football
 			const AiProfile& profile = world.Profile;
 			const float behind = std::clamp((Distance(me->Position, spot) - profile.CatchUpFrom) / std::max(profile.CatchUpFull - profile.CatchUpFrom, 1.f), 0.f, 1.f);
 			return 1.f + world.Profile.CatchUpSprint * behind;
+		}
+
+		/** While one of them takes the player on, the others hurry to their new men (PresserSettings::ShiftSpeedScale). */
+		float ShiftScale(TickContext& context, const XMFLOAT2& spot)
+		{
+			const World& world = GetWorld(context);
+			const BotFacts* me = GetMe(context);
+			if (me == nullptr || world.PressingEnemy < 0 || !world.Presser.OthersShift)
+			{
+				return 1.f;
+			}
+			const float hurry = std::clamp((Distance(me->Position, spot) - 150.f) / 300.f, 0.f, 1.f);
+			return 1.f + (std::max(world.Presser.ShiftSpeedScale, 1.f) - 1.f) * hurry;
 		}
 
 		/** Marking: starts slowing down at least the level's SlowFrom off his spot (after MoveTo). */
@@ -1024,13 +1238,16 @@ namespace ge::football
 			return Status::Running;
 		}
 
-		/** Enemy team rules: one of his team is away attacking, so he has a gap to cover (and is free to move). */
+		/**
+		 * Enemy team rules: one of his team is away attacking, so he has a gap to cover, or (one takes the
+		 * player on, from the pass back already) two men; and he is free to move.
+		 */
 		bool IsToldToCover(TickContext& context)
 		{
 			const World& world = GetWorld(context);
 			const BotFacts* me = GetMe(context);
 			const bool told = me != nullptr && me->CoverFriend >= 0 && me->CoverFriend < (int)world.Friends.size()
-				&& world.CurrentPhase == Phase::PlayerHasBall && IsFreeToMove(context);
+				&& (world.CurrentPhase == Phase::PlayerHasBall || world.CurrentPhase == Phase::Returning) && IsFreeToMove(context);
 			if (!told)
 			{
 				context.Board.Erase("Covering");
@@ -1039,8 +1256,9 @@ namespace ge::football
 		}
 
 		/**
-		 * Covers his gap: stands on the spot the team worked out (Cover the gaps), eyes on the ball,
-		 * glancing at his own man and the team-mate he leans towards in turn.
+		 * Covers his gap, or his two men: stands on the spot the team worked out (Cover the gaps, the
+		 * presser), eyes on the ball, glancing at his own man and the team-mate he leans towards (or his
+		 * other man) in turn.
 		 */
 		Status CoverTheFreeMan(TickContext& context)
 		{
@@ -1054,7 +1272,7 @@ namespace ge::football
 			const XMFLOAT2 spot = me->CoverSpot;
 			context.Board.Set("Covering", me->CoverFriend);
 			context.Board.Set("MarkSpot", spot);
-			MoveTo(context, spot, world.EnemySpeed * CatchUpScale(context, spot));
+			MoveTo(context, spot, world.EnemySpeed * std::max(CatchUpScale(context, spot), ShiftScale(context, spot)));
 			SlowDownNearSpot(context);
 			context.Board.Set(keys::FaceTarget, BelievedBall(context));
 			return Status::Running;
@@ -1093,7 +1311,7 @@ namespace ge::football
 			distance *= 1.f - 0.3f * read;
 			const XMFLOAT2 spot = GetMarkSpot(context, man, distance, side);
 			context.Board.Set("MarkSpot", spot);
-			MoveTo(context, spot, world.EnemySpeed * speedScale * CatchUpScale(context, spot));
+			MoveTo(context, spot, world.EnemySpeed * speedScale * std::max(CatchUpScale(context, spot), ShiftScale(context, spot)));
 			SlowDownNearSpot(context);
 			context.Board.Set(keys::FaceTarget, BelievedBall(context));
 			return Status::Running;
@@ -1152,7 +1370,7 @@ namespace ge::football
 			const uint32_t man = GetManId(context);
 			const float unsure = man != 0 ? context.Self.Senses.GetUncertainty(man, context.Time) : 0.f;
 			context.Board.Set("ManUnsure", std::min(unsure, 99999.f));
-			if (HasSeenBallMoving(context) || HearsPassComing(context) || GetTacklePhase(context) != TacklePhase::None || IsSneaking(context))
+			if (HasSeenBallMoving(context) || HearsPassComing(context) || GetTacklePhase(context) != TacklePhase::None || IsSneaking(context) || IsFooled(context))
 			{
 				return false;
 			}
@@ -1166,6 +1384,14 @@ namespace ge::football
 				&& context.Time >= (double)context.Board.Get<float>("GlanceEnded", -1.0e9f) + kMinGlanceGap;
 		}
 
+		/** Besides his own man: the other of his two, or the team-mate he leans towards covering a gap (-1: nobody). */
+		int GetSecondMan(TickContext& context)
+		{
+			const BotFacts* me = GetMe(context);
+			const int second = me == nullptr ? -1 : (me->CoverOther >= 0 ? me->CoverOther : me->CoverFriend);
+			return second < (int)GetWorld(context).Friends.size() ? second : -1;
+		}
+
 		Status GlanceAtMyMan(TickContext& context)
 		{
 			const World& world = GetWorld(context);
@@ -1176,12 +1402,11 @@ namespace ge::football
 				// Why (for the debugger): 1 on the clock, 2 unsure where his man has gone.
 				context.Board.Set("GlanceWhy", context.Time >= (double)context.Board.Get<float>("NextCheck") ? 1 : 2);
 				context.Board.Set("GlanceStart", (float)context.Time);
-				// Covering a free man too: every other glance is at him.
-				const BotFacts* me = GetMe(context);
-				const bool atFree = me != nullptr && me->CoverFriend >= 0 && me->CoverFriend < (int)world.Friends.size()
-					&& !context.Board.Get<bool>("GlancedAtFree");
+				// Covering a free man too (or two men): every other glance is at him.
+				const int second = GetSecondMan(context);
+				const bool atFree = second >= 0 && !context.Board.Get<bool>("GlancedAtFree");
 				context.Board.Set("GlancedAtFree", atFree);
-				context.Board.Set("GlanceAt", atFree ? (int)world.Friends[(size_t)me->CoverFriend].Id : 0);
+				context.Board.Set("GlanceAt", atFree ? (int)world.Friends[(size_t)second].Id : 0);
 			}
 			XMFLOAT2 man;
 			const int glanceAt = context.Board.Get<int>("GlanceAt", 0);
@@ -1190,8 +1415,8 @@ namespace ge::football
 				// The free man he covers: where he believes he is.
 				if (!Believed(context, (uint32_t)glanceAt, man))
 				{
-					const BotFacts* me = GetMe(context);
-					man = me != nullptr && me->CoverFriend >= 0 ? world.Friends[(size_t)me->CoverFriend].Home : Flat(world.Ball);
+					const int second = GetSecondMan(context);
+					man = second >= 0 ? world.Friends[(size_t)second].Home : Flat(world.Ball);
 				}
 				context.Board.Set(keys::LookTarget, man);
 			}
@@ -1278,6 +1503,405 @@ namespace ge::football
 			return b.Build();
 		}
 
+		// ---- The presser (his own tree: BuildPresserTree) ----
+
+		/** How far off he can start a tackle. */
+		float GetPressTackleDistance(const World& world)
+		{
+			return std::max(world.Tackles.CloseDistance, 160.f);
+		}
+
+		/** Tackling is on, for him (the levels' FromLevel is not asked: he only comes after AfterPasses). */
+		bool CanPresserTackle(const World& world)
+		{
+			return world.Tackles.Enabled && world.Tackles.ByType[(int)EnemyType::Presser];
+		}
+
+		/** On his way in he aims at the line of the pass this far ahead of him, cm: less gets him into it more sharply, and to the player later. */
+		constexpr float kLineAhead = 220.f;
+		/** He looks back only this much further off the player than where he faces up to him, cm. */
+		constexpr float kLookBackBeyond = 200.f;
+		/** After a look back at his man he carries on what he read for this long at most, s. */
+		constexpr float kCarryOn = 1.5f;
+		/** A look back ends this long after he should have watched his man, if he does not find him, s. */
+		constexpr float kLookBackGiveUp = 0.7f;
+
+		/** The player has played it, and he knows: he saw the ball go, or it is close by (HearsPassComing). */
+		bool KnowsBallIsGone(TickContext& context)
+		{
+			return GetWorld(context).CurrentPhase == Phase::BallInPlay && (HasSeenBallMoving(context) || HearsPassComing(context));
+		}
+
+		bool HasSeenPlayerJustNow(TickContext& context)
+		{
+			const ai::KnownStimulus* player = context.Self.Senses.Find(GetWorld(context).PlayerId);
+			return player != nullptr && context.Time - player->LastSeenTime <= 0.25;
+		}
+
+		/** The game is not on, or the ball is his. */
+		bool IsNotPressing(TickContext& context)
+		{
+			const World& world = GetWorld(context);
+			return GetMe(context) == nullptr || world.CurrentPhase == Phase::Idle || world.CurrentPhase == Phase::GameOver
+				|| world.HolderEnemy == GetIndex(context);
+		}
+
+		/** In a tackle, or the moment for one: he has made up his mind (ShouldFaceUp) and is close enough. */
+		bool ShouldPressTackle(TickContext& context)
+		{
+			const World& world = GetWorld(context);
+			const BotFacts* me = GetMe(context);
+			if (me == nullptr || IsOrderedNotToAttack(context))
+			{
+				return false;
+			}
+			if (GetTacklePhase(context) != TacklePhase::None)
+			{
+				return true;
+			}
+			if (world.CurrentPhase != Phase::PlayerHasBall || IsFooled(context))
+			{
+				return false;
+			}
+			const bool forced = world.ForceTackleEnemy == GetIndex(context);
+			if (!forced && (!context.Board.Get<bool>("GoingIn") || !HasSeenPlayerJustNow(context)
+				|| Distance(me->Position, BelievedPlayer(context)) > GetPressTackleDistance(world)))
+			{
+				return false;
+			}
+			context.Board.Erase("GoingIn");
+			context.Board.Erase("FacingSince");
+			StartTackle(context, forced ? world.ForceFake : Random(context, 0.f, 1.f) < world.Presser.FakeCrouch);
+			return true;
+		}
+
+		/**
+		 * Close enough to face up to the player, and not going in yet. He makes up his mind after
+		 * TackleAfterMin..Max of it, or (GoesOnCharge) when he sees the player start charging a kick.
+		 */
+		bool ShouldFaceUp(TickContext& context)
+		{
+			const World& world = GetWorld(context);
+			const PresserSettings& presser = world.Presser;
+			const BotFacts* me = GetMe(context);
+			ai::Blackboard& board = context.Board;
+			const bool facing = board.Has("FacingSince");
+			if (me == nullptr || (world.CurrentPhase != Phase::PlayerHasBall && world.CurrentPhase != Phase::Returning)
+				|| Distance(me->Position, BelievedPlayer(context)) > presser.StandOff + (facing ? 150.f : 40.f))
+			{
+				board.Erase("FacingSince");
+				return false;
+			}
+			if (!facing)
+			{
+				board.Set("FacingSince", (float)context.Time);
+				board.Set("GoInAt", (float)context.Time + Random(context, presser.TackleAfterMin, std::max(presser.TackleAfterMax, presser.TackleAfterMin)));
+			}
+			const bool charging = BelievesTheCharge(context) && presser.GoesOnCharge && world.PlayerChargingFor >= context.Self.Senses.Settings.ReactionTime
+				&& HasSeenPlayerJustNow(context);
+			if (world.CurrentPhase == Phase::PlayerHasBall && CanPresserTackle(world) && (charging || context.Time >= (double)board.Get<float>("GoInAt"))
+				&& context.Time >= (double)board.Get<float>("TackleReadyAt", -1.f))
+			{
+				board.Set("GoingIn", true);
+			}
+			return !board.Get<bool>("GoingIn");
+		}
+
+		/** The team-mate the presser left to come (null: none). */
+		const BotFacts* GetLeftMan(TickContext& context)
+		{
+			const World& world = GetWorld(context);
+			const BotFacts* me = GetMe(context);
+			const BotFacts* man = me != nullptr && me->LeftFriend >= 0 && me->LeftFriend < (int)world.Friends.size() ? &world.Friends[(size_t)me->LeftFriend] : nullptr;
+			return man != nullptr && man->Active ? man : nullptr;
+		}
+
+		/** Where he believes that man is: as he last saw him, carried on a little the way he was going. */
+		XMFLOAT2 BelievedLeftMan(TickContext& context, const BotFacts& man)
+		{
+			return context.Self.Senses.Find(man.Id) != nullptr ? Flat(context.Self.Senses.Guess(man.Id, context.Time)) : man.Home;
+		}
+
+		/**
+		 * Where that man will be PredictAhead from now, going by his last look at him (ReadLeftMan): still
+		 * running the way he was. What he saw was a reaction time old, and he knows it. Before the first look,
+		 * where he believes that man is.
+		 */
+		XMFLOAT2 GetLeftManAhead(TickContext& context, const BotFacts& man)
+		{
+			const ai::Blackboard& board = context.Board;
+			if (!board.Has("ManReadAt"))
+			{
+				return BelievedLeftMan(context, man);
+			}
+			const float since = std::min((float)context.Time - board.Get<float>("ManReadAt"), kCarryOn);
+			const float ahead = GetWorld(context).Presser.PredictAhead + context.Self.Senses.Settings.ReactionTime + since;
+			const XMFLOAT2 at = board.Get<XMFLOAT2>("ManReadPosition");
+			const XMFLOAT2 velocity = board.Get<XMFLOAT2>("ManReadVelocity");
+			return { at.x + velocity.x * ahead, at.y + velocity.y * ahead };
+		}
+
+		/**
+		 * Every think on his way in: watches the man he left while he has him in view (a look back, or that
+		 * man is in front of him anyway). Once he has had him in view for WatchFor he knows which way and how
+		 * fast that man is running, and goes by that until he has watched him again (GetLeftManAhead).
+		 */
+		void ReadLeftMan(TickContext& context)
+		{
+			const PresserSettings& presser = GetWorld(context).Presser;
+			const BotFacts* man = GetLeftMan(context);
+			const ai::KnownStimulus* known = man != nullptr ? context.Self.Senses.Find(man->Id) : nullptr;
+			ai::Blackboard& board = context.Board;
+			if (known == nullptr || !known->Visible || presser.WatchFor <= 0.f)
+			{
+				board.Erase("WatchedSince");
+				return;
+			}
+			const float now = (float)context.Time;
+			if (!board.Has("WatchedSince"))
+			{
+				board.Set("WatchedSince", now);
+			}
+			if (now - board.Get<float>("WatchedSince") >= presser.WatchFor)
+			{
+				board.Set("ManReadPosition", Flat(known->Position));
+				board.Set("ManReadVelocity", Flat(known->Velocity));
+				board.Set("ManReadAt", now);
+				board.Set("LookBackAgainAt", presser.LookBackEvery > 0.f ? now + presser.LookBackEvery * Random(context, 0.8f, 1.2f) : 1.0e9f);
+			}
+		}
+
+		/**
+		 * How far round the player (radians) he goes to get into the pass to the man he left (to where that
+		 * man will be), seen from the player: BlockPass of the angle he is off it, less from 60 degrees. False:
+		 * there is no such man, or he is 100 degrees off it or more (he would have to run round the player).
+		 */
+		bool FindWayIntoPass(TickContext& context, const XMFLOAT2& me, const XMFLOAT2& player, float& way)
+		{
+			const BotFacts* man = GetLeftMan(context);
+			const float block = GetWorld(context).Presser.BlockPass;
+			way = 0.f;
+			if (man == nullptr || block <= 0.f)
+			{
+				return false;
+			}
+			const XMFLOAT2 at = GetLeftManAhead(context, *man);
+			const float off = WrapDegrees(XMConvertToDegrees(std::atan2(at.y - player.y, at.x - player.x) - std::atan2(me.y - player.y, me.x - player.x)));
+			way = XMConvertToRadians(off) * block * std::clamp((100.f - std::fabs(off)) / 40.f, 0.f, 1.f);
+			return std::fabs(off) < 100.f;
+		}
+
+		/**
+		 * Faces up to the player: StandOff away from him, backing off when he comes and following when he
+		 * goes, always turned to him; and round him into the way of a pass: the one to the man he left while
+		 * nobody else is in it, after that the one the player looks at, as far as the level reads eyes
+		 * (ReadTheEyes). So look one way and pass the other.
+		 */
+		Status FaceUpToPlayer(TickContext& context)
+		{
+			const World& world = GetWorld(context);
+			const BotFacts* me = GetMe(context);
+			if (me == nullptr)
+			{
+				return Status::Failure;
+			}
+			ReadLeftMan(context);
+			const XMFLOAT2 player = BelievedPlayer(context);
+			float side = std::atan2(me->Position.y - player.y, me->Position.x - player.x);
+			float way = 0.f;
+			if (!me->LeftCovered && FindWayIntoPass(context, me->Position, player, way))
+			{
+				side += way;
+			}
+			else if (const ai::KnownStimulus* seen = context.Self.Senses.Find(world.PlayerId))
+			{
+				const float off = WrapDegrees(seen->Yaw - XMConvertToDegrees(side));
+				// Not when the player looks right away from him: he would have to run round him.
+				side += std::fabs(off) < 110.f ? XMConvertToRadians(off * std::clamp(world.Profile.ReadTheEyes, 0.f, 1.f)) : 0.f;
+			}
+			MoveTo(context, { player.x + std::cos(side) * world.Presser.StandOff, player.y + std::sin(side) * world.Presser.StandOff }, world.Presser.Speed);
+			context.Board.Set(keys::FaceWhileMoving, true);
+			FaceAndLook(context, player);
+			return Status::Running;
+		}
+
+		/**
+		 * Runs at the player: to where he will face up to him; going in for the tackle, right at him. On the
+		 * way in he keeps in the line of the pass to the man he left (BlockPass): he runs for a point of that
+		 * line a little ahead of him, so he gets into it first and then comes down it, turning with that man.
+		 */
+		Status RunAtPlayer(TickContext& context)
+		{
+			const World& world = GetWorld(context);
+			const BotFacts* me = GetMe(context);
+			if (me == nullptr)
+			{
+				return Status::Failure;
+			}
+			if (world.CurrentPhase == Phase::BotHasBall || KnowsBallIsGone(context))
+			{
+				// The ball is gone: he watches where it goes.
+				Stand(context);
+				FaceAndLook(context, BallToWatch(context));
+				return Status::Running;
+			}
+			ReadLeftMan(context);
+			const bool known = context.Self.Senses.Find(world.PlayerId) != nullptr;
+			XMFLOAT2 target = known ? Flat(context.Self.Senses.Predict(world.PlayerId, context.Time, 0.3f)) : world.Player;
+			if (!context.Board.Get<bool>("GoingIn"))
+			{
+				const XMFLOAT2 out = { me->Position.x - target.x, me->Position.y - target.y };
+				const float distance = std::max(std::hypot(out.x, out.y), 1.f);
+				const float standOff = world.Presser.StandOff;
+				// The point he runs for: StandOff short of the player, on his own side of him or as far round
+				// towards the pass as he goes for ...
+				float way = 0.f;
+				FindWayIntoPass(context, me->Position, target, way);
+				const float side = std::atan2(out.y, out.x) + way;
+				// ... and no further along than kLineAhead from here: into the line first, then down it.
+				const float along = std::max(distance * std::cos(way) - kLineAhead, standOff);
+				const XMFLOAT2 run = Normalized({ target.x + std::cos(side) * along - me->Position.x, target.y + std::sin(side) * along - me->Position.y });
+				// Told as a point as far off as he still has to run, so he only slows down for the last of it.
+				const float rest = std::max(distance - standOff, std::fabs(along * way));
+				target = { me->Position.x + run.x * rest, me->Position.y + run.y * rest };
+			}
+			MoveTo(context, target, world.Presser.Speed);
+			FaceAndLook(context, BelievedPlayer(context));
+			return Status::Running;
+		}
+
+		/**
+		 * On his way in, as he sets off and then every LookBackEvery: time to look back at the man he left, or
+		 * looking, until he has read where that man is going (ReadLeftMan). Not close to the player, in a
+		 * tackle, taken in by a fake or knowing of a pass: then his eyes stay in front. A pass played while he
+		 * looks back he does not see: he finishes his look.
+		 */
+		bool IsTimeToLookBack(TickContext& context)
+		{
+			const World& world = GetWorld(context);
+			const PresserSettings& presser = world.Presser;
+			const BotFacts* me = GetMe(context);
+			ai::Blackboard& board = context.Board;
+			const bool runningIn = GetLeftMan(context) != nullptr && presser.WatchFor > 0.f && presser.BlockPass > 0.f
+				&& world.CurrentPhase != Phase::BotHasBall && !KnowsBallIsGone(context)
+				&& GetTacklePhase(context) == TacklePhase::None && !IsFooled(context) && !board.Has("FacingSince") && !board.Get<bool>("GoingIn")
+				&& Distance(me->Position, BelievedPlayer(context)) > presser.StandOff + kLookBackBeyond;
+			if (!runningIn)
+			{
+				board.Erase("LookBackSince");
+				return false;
+			}
+			const float now = (float)context.Time;
+			if (!board.Has("LookBackSince"))
+			{
+				if (now < board.Get<float>("LookBackAgainAt", -1.0e9f))
+				{
+					return false;
+				}
+				board.Set("LookBackSince", now);
+				board.Erase("LookBackSide");
+				board.Erase("WatchedSince");	// he watches him for all of WatchFor from here
+				return true;
+			}
+			const float since = board.Get<float>("LookBackSince");
+			const bool read = board.Get<float>("ManReadAt", -1.0e9f) > since;
+			if (!read && now - since < presser.WatchFor + kLookBackGiveUp)
+			{
+				return true;
+			}
+			board.Erase("LookBackSince");
+			if (!read)
+			{
+				board.Set("LookBackAgainAt", now + std::max(presser.LookBackEvery, 0.5f));	// not found: later again
+			}
+			return false;
+		}
+
+		/**
+		 * Looks back over his shoulder at the man he left, running on: the head as far as it goes, the body
+		 * opened a little after it (without that he would not see a man right behind him on the lower
+		 * levels). Always over the same shoulder for one look.
+		 */
+		Status LookBackAtMan(TickContext& context)
+		{
+			const BotFacts* me = GetMe(context);
+			const BotFacts* man = GetLeftMan(context);
+			if (me == nullptr || man == nullptr)
+			{
+				return Status::Failure;
+			}
+			ai::Blackboard& board = context.Board;
+			const XMFLOAT2 at = BelievedLeftMan(context, *man);
+			const XMFLOAT2 to = board.Get<XMFLOAT2>(keys::MoveTarget, BelievedPlayer(context));
+			const float run = XMConvertToDegrees(std::atan2(to.y - me->Position.y, to.x - me->Position.x));
+			float turn = WrapDegrees(XMConvertToDegrees(std::atan2(at.y - me->Position.y, at.x - me->Position.x)) - run);
+			if (!board.Has("LookBackSide"))
+			{
+				board.Set("LookBackSide", turn >= 0.f ? 1.f : -1.f);
+			}
+			const float side = board.Get<float>("LookBackSide", 1.f);
+			turn += turn * side < 0.f ? 360.f * side : 0.f;		// round the back, not past his nose
+			const float look = XMConvertToRadians(run + side * std::min(std::fabs(turn), 165.f));
+			const float body = XMConvertToRadians(run + side * std::min(std::fabs(turn), 35.f));
+			board.Set(keys::LookTarget, XMFLOAT2{ me->Position.x + std::cos(look) * 1000.f, me->Position.y + std::sin(look) * 1000.f });
+			board.Set(keys::FaceTarget, XMFLOAT2{ me->Position.x + std::cos(body) * 1000.f, me->Position.y + std::sin(body) * 1000.f });
+			board.Set(keys::FaceWhileMoving, true);
+			return Status::Running;		// until IsTimeToLookBack says he has seen enough
+		}
+
+		/** The presser's eyes otherwise: on the player, or on the ball once he knows it is on its way. */
+		Status WatchPlayerOrBall(TickContext& context)
+		{
+			const bool gone = GetWorld(context).CurrentPhase == Phase::BotHasBall || KnowsBallIsGone(context);
+			context.Board.Set(keys::LookTarget, gone ? BallToWatch(context) : BelievedPlayer(context));
+			return Status::Running;
+		}
+
+		/**
+		 * The presser: an opponent taking the player on (PresserSettings), from the pass back to the next
+		 * layout. A tree of his own, as the chaser's: he marks nobody, but on his way in he keeps an eye on
+		 * the man he left and himself in the way of the pass to where that man is going.
+		 */
+		std::unique_ptr<ai::BehaviorTree> BuildPresserTree(const ai::NodeLibrary& library)
+		{
+			ai::TreeBuilder b(kPresserTree, &library);
+			b.Selector("Presser");
+				b.If("Not on (holding the ball, game over)", "IsNotPressing");
+					b.Action("Stand, watch the player", "StandAndWatchPlayer");
+				b.End();
+				b.Parallel("Press");
+					b.Selector("Decide");
+						b.Sequence("Tackle");
+							b.Condition("Made up his mind and close enough (or in one)?", "ShouldPressTackle");
+							b.Action("Crouch, lunge, recover", "Tackle");
+						b.End();
+						b.Sequence("Cut out the pass");
+							b.Condition("Seen a pass coming (or close to it)?", "HasSeenOrHeardPassComing");
+							b.Action("Find where to cut it", "FindInterceptPoint");
+							b.Action("Sprint to the ball's path", "SprintToBallPath");
+						b.End();
+						b.Sequence("Fall for a fake pass");
+							b.Condition("Taken in by one?", "IsFooledByFakePass");
+							b.Action("Go for it", "GoForTheFake");
+						b.End();
+						b.Sequence("Face up to him");
+							b.Condition("Close, and not going in yet?", "ShouldFaceUp");
+							b.Action("Hold him up, in the way of his pass", "FaceUpToPlayer");
+						b.End();
+						b.Action("Run at him, in the way of the pass to the man I left", "RunAtPlayer");
+					b.End();
+					b.Selector("Eyes");
+						b.Sequence("Look back");
+							b.Condition("On my way in, time to look back?", "IsTimeToLookBack");
+							b.Action("Look over my shoulder at the man I left: where is he going?", "LookBackAtMan");
+						b.End();
+						b.Action("Watch the player (or the ball)", "WatchPlayerOrBall");
+					b.End();
+				b.End();
+			b.End();
+			return b.Build();
+		}
+
 		std::unique_ptr<ai::BehaviorTree> BuildOpponentTree(const ai::NodeLibrary& library)
 		{
 			ai::TreeBuilder b(kOpponentTree, &library);
@@ -1299,6 +1923,10 @@ namespace ge::football
 							b.Condition("Seen a pass coming (or close to it)?", "HasSeenOrHeardPassComing");
 							b.Action("Find where to cut it", "FindInterceptPoint");
 							b.Action("Sprint to the ball's path", "SprintToBallPath");
+						b.End();
+						b.Sequence("Fall for a fake pass");
+							b.Condition("Taken in by one?", "IsFooledByFakePass");
+							b.Action("Go for it", "GoForTheFake");
 						b.End();
 						b.Sequence("Close down");
 							b.Condition("My man has just passed?", "HasMyManJustPassed");
@@ -1652,7 +2280,19 @@ namespace ge::football
 			const World& world = GetWorld(context);
 			const XMFLOAT2 enemy = context.Board.Get<XMFLOAT2>("ShieldFrom");
 			const XMFLOAT2 toPlayer = Normalized({ world.Player.x - enemy.x, world.Player.y - enemy.y });
-			const XMFLOAT2 spot = { enemy.x + toPlayer.x * 100.f, enemy.y + toPlayer.y * 100.f };
+			XMFLOAT2 spot = { enemy.x + toPlayer.x * 100.f, enemy.y + toPlayer.y * 100.f };
+			if (const BotFacts* me = GetMeFriend(context))
+			{
+				// Not further from his place than he would look for space: an E3 keeps his distance behind his man,
+				// so the two would walk off together, into the stands in the end.
+				const XMFLOAT2 off = { spot.x - me->Home.x, spot.y - me->Home.y };
+				const float strays = std::hypot(off.x, off.y);
+				const float limit = std::max(world.Profile.GetOpenRadius, 100.f);
+				if (strays > limit)
+				{
+					spot = { me->Home.x + off.x * limit / strays, me->Home.y + off.y * limit / strays };
+				}
+			}
 			if (CanMoveAbout(context))
 			{
 				MoveTo(context, spot, world.FriendlySpeed * 0.7f);
@@ -1732,7 +2372,7 @@ namespace ge::football
 		{
 			for (const BotFacts& enemy : world.Enemies)
 			{
-				if (enemy.Active && enemy.MarkedFriend == myIndex && Distance(enemy.Position, me) <= world.Cuts.MarkerWithin)
+				if (enemy.Active && (enemy.MarkedFriend == myIndex || enemy.CoverOther == myIndex) && Distance(enemy.Position, me) <= world.Cuts.MarkerWithin)
 				{
 					return &enemy;
 				}
@@ -2086,6 +2726,7 @@ namespace ge::football
 			nodes.AddCondition("HasSeenPassComing", HasSeenPassComing, "Opponent: has seen the player's pass moving (by sight only).");
 			nodes.AddCondition("HasSeenOrHeardPassComing", HasSeenOrHeardPassComing, "Opponent: has seen the pass, or is close to its path a reaction time after the kick.");
 			nodes.AddCondition("HasMyManJustPassed", HasMyManJustPassed, "Opponent: the team-mate he marks has just passed back to the player.");
+			nodes.AddCondition("IsFooledByFakePass", IsFooledByFakePass, "Opponent/presser: saw the player's fake pass and takes it for a real one, for a moment (AI Manager > Fake pass).");
 			nodes.AddCondition("IsFreeToMove", IsFreeToMove, "Opponent: allowed to move (not on Beginner).");
 			nodes.AddCondition("IsSneaking", IsSneaking, "Opponent: in a sneak.");
 			nodes.AddCondition("IsTimeToCheckShoulder", IsTimeToCheckShoulder, "Opponent: time for a glance back at his man (on the clock, or unsure where he has gone), or in one.");
@@ -2094,19 +2735,29 @@ namespace ge::football
 			nodes.AddAction("SneakAndSteal", SneakAndSteal, "Opponent: creeps up behind the player and pokes the ball away; freezes when looked at.");
 			nodes.AddAction("FindInterceptPoint", FindInterceptPoint, "Opponent: finds a point on the ball's path he reaches in time; fails if none.");
 			nodes.AddAction("SprintToBallPath", SprintToBallPath, "Opponent: sprints to the intercept point.");
+			nodes.AddAction("GoForTheFake", GoForTheFake, "Opponent/presser: runs to where he would have stopped the pass the player faked.");
 			nodes.AddAction("CloseDown", CloseDown, "Opponent: closes down the man who just passed back.");
 			nodes.AddAction("ReadThePassersEyes", ReadThePassersEyes, "Opponent: notes whether the player looks at his man (moves his marking spot; not his head).");
 			nodes.AddAction("HoldThePassingLane", HoldThePassingLane, "Opponent: stands in the lane between the player and his man.");
 			nodes.AddCondition("IsToldToHold", IsToldToHold, "Opponent: his man and another marker's man are on a crossing run together; the enemy team rules switched their men, and he holds until his new man comes near.");
 			nodes.AddAction("HoldForSwitch", HoldForSwitch, "Opponent: stands where he was when the marks switched, turned to his new man coming his way.");
-			nodes.AddCondition("IsToldToCover", IsToldToCover, "Opponent: one of his team is away attacking (sneaking, tackling): the enemy team rules gave him a gap between two team-mates to cover.");
-			nodes.AddAction("CoverTheFreeMan", CoverTheFreeMan, "Opponent: stands where the team told him in his gap (its middle, leaned away from the team-mate behind the player).");
+			nodes.AddCondition("IsToldToCover", IsToldToCover, "Opponent: one of his team is away attacking (sneaking, tackling): the enemy team rules gave him a gap between two team-mates to cover; or one takes the player on, and he has two men.");
+			nodes.AddAction("CoverTheFreeMan", CoverTheFreeMan, "Opponent: stands where the team told him: in his gap (its middle, leaned away from the team-mate behind the player), or between his two men.");
 			nodes.AddAction("HoldPosition", HoldPosition, "Opponent: stays on his marking spot.");
 			nodes.AddAction("SneakingEyes", SneakingEyes, "Opponent (head): watches the player while sneaking; looks away when caught.");
 			nodes.AddAction("GlanceAtMyMan", GlanceAtMyMan, "Opponent (head): glances back at his man for a moment.");
 			nodes.AddAction("WatchTheBall", WatchTheBall, "Opponent (head): looks at the ball.");
 			// The chaser
 			nodes.AddAction("RunHimDown", RunHimDown, "Chaser: runs at where the player will be.");
+			// The presser
+			nodes.AddCondition("IsNotPressing", IsNotPressing, "Presser: holds the ball, or the game is not on.");
+			nodes.AddCondition("ShouldPressTackle", ShouldPressTackle, "Presser: has made up his mind (ShouldFaceUp) and is within tackling distance; or a tackle under way.");
+			nodes.AddCondition("ShouldFaceUp", ShouldFaceUp, "Presser: close to the player and not going in yet; makes up his mind after a moment, or when the player charges a kick.");
+			nodes.AddAction("FaceUpToPlayer", FaceUpToPlayer, "Presser: keeps his distance, turned to the player, in the way of the pass to the man he left, or (once somebody else is) of the pass the player looks at.");
+			nodes.AddAction("RunAtPlayer", RunAtPlayer, "Presser: runs at the player along the line of the pass to where the man he left will be (going in for the tackle: right at the player).");
+			nodes.AddCondition("IsTimeToLookBack", IsTimeToLookBack, "Presser: on his way in, time for a look back at the man he left (as he sets off, then every so often), until he has read where that man is going.");
+			nodes.AddAction("LookBackAtMan", LookBackAtMan, "Presser (head): looks back over his shoulder at the man he left, running on.");
+			nodes.AddAction("WatchPlayerOrBall", WatchPlayerOrBall, "Presser (head): looks at the player, or at the ball once he knows it is on its way.");
 			// Team-mates
 			nodes.AddCondition("IsHoldingTheBall", IsHoldingTheBall, "Team-mate: has the ball.");
 			nodes.AddCondition("IsOutOfPlay", IsOutOfPlay, "Team-mate: the game is not on.");
@@ -2144,6 +2795,7 @@ namespace ge::football
 		library.AddDefault(BuildOpponentTree(library.GetNodes()));
 		library.AddDefault(BuildTeammateTree(library.GetNodes()));
 		library.AddDefault(BuildChaserTree(library.GetNodes()));
+		library.AddDefault(BuildPresserTree(library.GetNodes()));
 	}
 
 	namespace
@@ -2175,17 +2827,23 @@ namespace ge::football
 		return FindTree(kChaserTree);
 	}
 
+	const ai::BehaviorTree& GetPresserTree()
+	{
+		return FindTree(kPresserTree);
+	}
+
 	void NoteForDebugger(ai::Agent& agent, const World& world, double now, bool opponent)
 	{
 		ai::TickContext context(agent, &world, 0.f, now);
 		ai::Blackboard& board = agent.Board;
 		const int index = GetIndex(context);
-		char note[160] = "";
+		char note[200] = "";
 		int state = 0;
 		if (opponent)
 		{
 			const BotFacts* me = GetMe(context);
 			board.Erase(keys::DebugMan);
+			board.Erase(keys::DebugMan2);
 			board.Erase(keys::DebugGuessMan);
 			if (me == nullptr)
 			{
@@ -2216,7 +2874,29 @@ namespace ge::football
 			}
 			board.Set("Debug.ManBefore", man);
 			const bool switched = now - (double)board.Get<float>("Debug.SwitchedAt", -1.0e9f) < 2.0;
-			if (me->StandDown)
+			if (IsPresser(*me))
+			{
+				const bool facing = board.Has("FacingSince");
+				const bool attacking = GetTacklePhase(context) != TacklePhase::None || IsFooled(context) || board.Get<bool>("GoingIn");
+				const char* doing = GetTacklePhase(context) != TacklePhase::None ? "tackling" : IsFooled(context) ? "fell for the fake"
+					: attacking ? "going in" : board.Has("LookBackSince") ? "looking back" : facing ? "facing up to you" : "running at you";
+				std::snprintf(note, sizeof(note), "takes you on: %s", doing);
+				state = 3;
+				// The man he left: where that man is, and where he takes him to be going (the pass he blocks).
+				const BotFacts* left = GetLeftMan(context);
+				if (left != nullptr && world.Presser.BlockPass > 0.f && !attacking && !(facing && me->LeftCovered))
+				{
+					std::snprintf(note, sizeof(note), "takes you on: %s, in the way of the pass to Team-mate %d", doing, me->LeftFriend + 1);
+					board.Set(keys::DebugMan, left->Position);
+					board.Set(keys::DebugGuessMan, GetLeftManAhead(context, *left));
+				}
+			}
+			else if (IsFooled(context))
+			{
+				std::snprintf(note, sizeof(note), "fell for the fake pass");
+				state = 3;
+			}
+			else if (me->StandDown)
 			{
 				std::snprintf(note, sizeof(note), "stood down: a team-mate is attacking");
 				state = 3;
@@ -2225,6 +2905,14 @@ namespace ge::football
 			{
 				std::snprintf(note, sizeof(note), "the team's attacker");
 				state = 3;
+			}
+			else if (me->CoverFriend >= 0 && me->CoverOther >= 0 && me->CoverOther < (int)world.Friends.size())
+			{
+				// In brackets: how many of his team are near the pass to that one.
+				std::snprintf(note, sizeof(note), "marks two: leans to Team-mate %d (%d near), off Team-mate %d (%d near)",
+					me->CoverFriend + 1, me->CoverCrowd, me->CoverOther + 1, me->CoverOtherCrowd);
+				board.Set(keys::DebugMan2, world.Friends[(size_t)me->CoverOther].Position);
+				state = 1;
 			}
 			else if (me->CoverFriend >= 0)
 			{

@@ -34,6 +34,8 @@ namespace ge
 	 *   Alongside, its head: it glances over its shoulder at its man every few seconds (it cannot see him
 	 *   while watching the ball, so its belief goes stale), and otherwise watches the ball. While it
 	 *   glances away, a pass can get past it: it has not seen it.
+	 *   A fake pass it saw it may take for a pass, for a moment (FakePassSettings).
+	 * One of them may leave his man and take the player on, with a tree of his own (PresserSettings).
 	 *
 	 * Team-mates (blue) help. By priority: wait to pass back if holding the ball; meet a pass that is
 	 * theirs; otherwise move into space: every so often score a ring of spots around their place by how
@@ -92,10 +94,12 @@ namespace ge
 			Shadow = 3,		// hides behind his man, and steps into the lane at once when the passer starts charging a kick
 			Sneak = 4,		// creeps up to steal the ball as soon as the player stops looking at him (sooner, from
 							// further and faster than the others)
-			Chaser = 5		// ENDLESS only, not rolled: comes from behind the player and runs him down (ChaserSettings)
+			Chaser = 5,		// ENDLESS only, not rolled: comes from behind the player and runs him down (ChaserSettings)
+			Presser = 6		// START GAME and FREE PLAY, not rolled: a marker who leaves his man to take the player on,
+							// one against one, until the next layout (PresserSettings)
 		};
-		constexpr int kEnemyTypeCount = 6;
-		constexpr int kRolledEnemyTypeCount = 5;	// the characters a layout opponent can be (not Chaser)
+		constexpr int kEnemyTypeCount = 7;
+		constexpr int kRolledEnemyTypeCount = 5;	// the characters a layout opponent can be (not Chaser, Presser)
 
 		const char* ToString(FriendType type);
 		const char* ToString(EnemyType type);
@@ -144,7 +148,7 @@ namespace ge
 		{
 			bool Enabled = true;
 			int FromLevel = 2;					// the first level with tackles (1 = Beginner); ENDLESS always has them
-			bool ByType[kEnemyTypeCount] = { true, true, true, true, true, true };	// which characters tackle (plain, E1 .. E4, chaser)
+			bool ByType[kEnemyTypeCount] = { true, true, true, true, true, true, true };	// which characters tackle (plain, E1 .. E4, chaser, presser)
 			float Chance = 0.6f;				// he goes for it, once per moment (receive / too close)
 			float FakeChance = 0.25f;			// of the crouches, this many are fakes
 			float OnReceiveDistance = 350.f;	// cm: within this of the player right after he receives
@@ -334,11 +338,13 @@ namespace ge
 		 * the player and runs him down. It appears SpawnDistanceMin..Max behind him (never behind the dead
 		 * zone), runs at Speed, and when it gets close while he has the ball it tackles, the ordinary
 		 * tackle with its crouch and studs (Tackles), always, never a fake. After the tackle, or when it
-		 * has fallen GiveUpDistance behind, it is gone, and the next one comes RespawnDelayMin..Max later.
+		 * has fallen GiveUpDistance behind, it is gone, and the next one is due RespawnDelayMin..Max later.
 		 */
 		struct ChaserSettings
 		{
 			bool Spawn = true;
+			int AfterPasses = 0;				// passes completed in the run before the first one comes (0: from the start)
+			float Chance = 1.f;					// that one comes when it is due; if not, the next is due after another delay
 			float Speed = 650.f;				// cm/s (the player walks at 600, dashes at 1200)
 			float SpawnDistanceMin = 1500.f;	// cm behind the player
 			float SpawnDistanceMax = 3000.f;
@@ -346,6 +352,112 @@ namespace ge
 			float RespawnDelayMax = 8.f;
 			float GiveUpDistance = 5000.f;		// cm behind him: gone
 			float ReactionScale = 1.f;			// x the level's reaction time
+		};
+
+		/**
+		 * The presser (AI Manager > Characters > Presser): in START GAME and FREE PLAY, once the player has
+		 * completed AfterPasses passes in the run, an opponent takes him on, one against one. He is not
+		 * placed near him: when a team-mate passes back to the player, the opponent marking that team-mate
+		 * leaves him and runs at the player; or, when that one is too far off to get there in time
+		 * (MarkerWithin), the opponent nearest to the player. The man he leaves is free, so he does not run
+		 * straight: he runs into the line of the pass to that man and comes down it (BlockPass). To where
+		 * that man will be: as he sets off he looks back over his shoulder at him for WatchFor, reads from
+		 * it which way and how fast he is moving, and takes that PredictAhead on; every LookBackEvery he looks
+		 * again. While he looks back he does not see what the player does.
+		 * StandOff away he stops running and faces up to him, still in the way of that pass until somebody
+		 * else is, then stepping into the pass he looks at (as far as the level reads eyes), until his moment
+		 * comes: after TackleAfterMin..Max, or at once when he sees the player start charging a kick. Then the
+		 * ordinary tackle (Tackles: crouch, lunge, getting up). A fake pass can send him the wrong way. He
+		 * keeps at it until the next layout.
+		 *
+		 * The others meanwhile (TeamRules): one fewer than the men they mark, so they change men, everybody
+		 * shifting over with as little running as possible, and one of them takes two: a pair far from the
+		 * player and near each other. He stands between the two, Lean of the way to the one who needs him
+		 * more: the one with fewer other opponents near the pass to him (within LaneAngle of it, seen from
+		 * the player, and LaneDistance of its line), or, the same number for both, the one the player looks nearer to.
+		 */
+		struct PresserSettings
+		{
+			bool Enabled = true;
+			int AfterPasses = 10;			// passes completed in the run before the first one comes (0: from the first pass back)
+			float Chance = 1.f;				// 0..1, each pass back from then on
+			float MarkerWithin = 2000.f;	// cm: the marker of the man who passed back goes if he is this close to the player,
+											// else the opponent nearest to the player (0: always the nearest)
+			float Speed = 700.f;			// cm/s (the player walks at 600, dashes at 1200)
+			float ReactionScale = 1.f;		// x the level's reaction time
+			float ReactionMin = 0.f;		// s: never quicker than this
+			float StandOff = 200.f;			// cm from the player: here he stops running and faces up to him
+			float TackleAfterMin = 0.3f;	// s facing up to him before he goes in, at random between this ...
+			float TackleAfterMax = 0.9f;	// ... and this
+			bool GoesOnCharge = true;		// ... or the moment he sees the player start charging a kick
+			float FakeCrouch = 0.15f;		// this share of his crouches are fakes
+			float FallsForFake = 0.75f;		// 0..1: his chance of falling for the player's fake pass
+			// The man he left, who is free until somebody else has him
+			float BlockPass = 1.f;			// 0..1: how far he bends his run into the line of the pass to that man (0: straight at the player)
+			float WatchFor = 0.3f;			// s he watches that man when he looks back at him (the first time as he sets off): what he
+											// goes by is how the man moved in this time (0: he never looks back)
+			float PredictAhead = 0.6f;		// s he takes that movement on: he blocks the pass to where the man will be then
+			float LookBackEvery = 0.8f;		// s until he looks again (0: only as he sets off)
+			// The others while he is at it
+			bool OthersShift = true;		// off: they keep their men (and cover the gaps, if Enemy team rules say so)
+			float ViewCone = 100.f;			// degrees, the whole cone round where the player looks (the screen shows about 90): the two
+											// men that one of them marks are picked outside it, if they can be (0: seen or not)
+			float ShiftSpeedScale = 1.3f;	// they run up to this much faster to a new man (from 4.5 m off; not within 1.5 m)
+			float LaneAngle = 20.f;			// degrees off the pass to a man, seen from the player: an opponent within this ...
+			float LaneDistance = 500.f;		// ... and this many cm of the line of that pass counts as near it
+			float Lean = 0.75f;				// where the one with two men stands: 0.5 the middle, 1 on the one he leans to
+			float LeanEvery = 0.3f;			// s between his looks at which one that is
+		};
+
+		/**
+		 * The player's fake pass (right mouse while charging a kick; AI Manager > Fake pass). An opponent
+		 * who is looking when it happens sees it a reaction time later, and may take it for the real thing:
+		 * he goes to cut it out, as he would a pass (or, near the player, jumps in front of it), until he sees the
+		 * ball is still there. One who is glancing at his man does not see it. A lunge he was crouching for
+		 * goes the way of the fake. The E3 is out of hiding already (he steps out when the charge starts).
+		 * They learn: each fake on the same ball makes the next one work less often, and the E3 and the
+		 * presser trust the next charge less.
+		 */
+		struct FakePassSettings
+		{
+			bool Enabled = true;		// off: a fake only calls the kick off
+			float Chance = 0.7f;		// 0..1: an opponent who saw it falls for it (the presser: PresserSettings::FallsForFake)
+			float AgainScale = 0.5f;	// x this for every fake before it on the same ball: they learn (1: they never do)
+			float FooledMin = 0.6f;		// s he goes for it before he sees through it, at random between this ...
+			float FooledMax = 1.1f;		// ... and this
+		};
+
+		/** The player's last fake pass, as it happened. */
+		struct FakePass
+		{
+			int Count = 0;							// fakes so far: a new number is a new fake
+			int OnThisBall = 0;						// ... since the ball came to him
+			double Time = -1.0e9;
+			DirectX::XMFLOAT2 From = {};			// where the ball lay
+			DirectX::XMFLOAT2 Velocity = {};		// the pass it looked like, cm/s along the ground
+		};
+
+		/**
+		 * Bots with the numbers of real players (AI Manager > Premier League data; the numbers and their
+		 * sources: LeagueData.h). From FromLevel on every bot is somebody for the run: he gets a player's top
+		 * speed (for the line he plays in) or reaction time, picked at random from what was measured on
+		 * Premier League players. Which of the two is random as well (OnePerBot): one is quick on his feet, the next
+		 * one sees things as late as people do, and for the rest they are what the level makes them.
+		 */
+		struct LeagueSettings
+		{
+			int FromLevel = 5;			// below this level nobody has them (1: on every level; ENDLESS is level 5)
+			bool OnePerBot = true;		// one of the two, at random (off: every bot has both)
+			// The top speed: he runs faster or slower than the others by as much as it is off the average, an opponent
+			// cutting out a pass sprints flat out, and he never runs faster. Without: the Game Manager's speeds.
+			bool TopSpeed = true;
+			// The reaction time: in place of the level's, or a team-mate's 0.15 s. Not for the presser: with a human
+			// one half of the passes into the run of the man he left get past him (his: x the level's).
+			bool ReactionTime = true;
+			float Spread = 1.f;			// how much they differ: 1 as measured, 0 all the same, 2 twice as much
+
+			/** No opponent goes by his level's reaction time any more (but the presser). */
+			bool ReplacesReactionTime() const { return ReactionTime && !(OnePerBot && TopSpeed); }
 		};
 
 		/** How sharp the opponents are on one level (and how keen the team-mates are to get open). */
@@ -399,12 +511,20 @@ namespace ge
 			float MarkSide = 0.f;				// opponents: sideways from the passing lane
 			uint8_t Type = 0;					// FriendType or EnemyType
 			float LookYaw = 0.f;				// degrees: where its head points
+			DirectX::XMFLOAT2 Velocity = {};	// cm/s
+			float TopSpeed = 0.f;				// cm/s, his own (LeagueSettings; 0: not in use)
 			// Opponents: orders from the enemy team rules (TeamRules)
 			int CoverFriend = -1;				// covering a gap (team): the team-mate he leans towards ...
 			DirectX::XMFLOAT2 CoverSpot = {};	// ... and where he stands
+			int CoverOther = -1;				// marking two (one of them presses the player): the other one, not leaned to
+			int CoverCrowd = 0;					// ... how many of his team are near the pass to the one he leans to ...
+			int CoverOtherCrowd = 0;			// ... and to the other one
 			bool Hold = false;					// switched on a crossing run: stands at HoldSpot until his new man comes near
 			DirectX::XMFLOAT2 HoldSpot = {};
 			bool StandDown = false;				// another started an attack at the same moment: stop
+			bool Ordered = false;				// the AI debugger moves his legs (ai::DebugOrder): he starts no attack
+			int LeftFriend = -1;				// the presser: the team-mate he left to come (-1: none)
+			bool LeftCovered = false;			// ... another opponent is in the way of the pass to that man by now
 			// Opponents: what they last heard of a team-mate's run (Listening)
 			int HeardFriend = -1;
 			double HeardTime = -1.0e9;
@@ -434,6 +554,8 @@ namespace ge
 			DirectX::XMFLOAT3 BallVelocity = {};
 			DirectX::XMFLOAT2 Player = {};
 			bool PlayerCharging = false;	// the player is holding the kick, charging its power
+			float PlayerChargingFor = -1.f;	// ... for this many seconds (below 0: he is not)
+			FakePass Fake;					// his last fake pass
 			std::vector<BotFacts> Friends;
 			std::vector<BotFacts> Enemies;
 			int HolderFriend = -1;
@@ -444,6 +566,7 @@ namespace ge
 			// Settings (already scaled for the level)
 			float FriendlySpeed = 260.f;
 			float EnemySpeed = 300.f;
+			float EnemyPace = 1.f;			// x every speed of the opponents, a sprint included (the player's upgrades)
 			float CloseDownSpeedScale = 1.8f;
 			float TightMarkDistance = 200.f;
 			float EnemyReach = 130.f;
@@ -474,6 +597,9 @@ namespace ge
 			int AttackingEnemy = -1;			// the one opponent sneaking or tackling (last frame), with one attack at a time
 			ArmsCrossedSettings ArmsCrossed;
 			ChaserSettings Chaser;
+			PresserSettings Presser;
+			int PressingEnemy = -1;				// the opponent taking the player on (his Type is Presser), -1: none
+			FakePassSettings FakePasses;
 			int SneakingEnemy = -1;
 			int ForceSneakEnemy = -1;			// this opponent starts sneaking now (while the player has the ball)
 			// ENDLESS between stands: the band of ground between them (side axis, centre, half width).
@@ -502,12 +628,14 @@ namespace ge
 			// The AI debugger's (NoteForDebugger): not acted on.
 			inline constexpr const char* DebugTeamState = "Debug.TeamState";		// int: 0 marking, 1 covering, 2 just switched, 3 attacking / stood down, 4 crossing, 5 cutting
 			inline constexpr const char* DebugMan = "Debug.Man";					// float2: his man, really
+			inline constexpr const char* DebugMan2 = "Debug.Man2";					// float2: the other one, when he has two
 			inline constexpr const char* DebugGuessMan = "Debug.GuessMan";			// float2: where he believes his man is
 			inline constexpr const char* DebugGuessPlayer = "Debug.GuessPlayer";	// float2: where he believes the player is
 			inline constexpr const char* DebugMarker = "Debug.Marker";				// float2: (team-mate) the opponent marking him
 			inline constexpr const char* DebugMarkerWatching = "Debug.MarkerWatching";	// bool: ... looking at him
 			inline constexpr const char* SlowFrom = "SlowFrom";			// float cm: ... slowing down from at least this far out (marking)
 			inline constexpr const char* FaceTarget = "FaceTarget";		// float2: body turns to it when standing
+			inline constexpr const char* FaceWhileMoving = "FaceWhileMoving";	// bool: ... and while moving (side steps, backwards)
 			inline constexpr const char* LookTarget = "LookTarget";		// float2: the head looks at it
 			inline constexpr const char* HeldPose = "HeldPose";			// int (HeldPose): set each think it applies
 			inline constexpr const char* TacklePhase = "TacklePhase";	// int (TacklePhase): kept while in a tackle
@@ -515,15 +643,17 @@ namespace ge
 			inline constexpr const char* SneakPhase = "SneakPhase";		// int (SneakPhase): kept while sneaking
 			inline constexpr const char* LookedAtMeAt = "LookedAtMeAt";	// float: when it last saw the player looking at it
 			inline constexpr const char* HeardPassAt = "HeardPassAt";	// float: the kick time of the pass it reacted to unseen
+			inline constexpr const char* FooledUntil = "FooledUntil";	// float: until then it goes for a fake pass
 		}
 
 		// The trees, by name in the ai::TreeLibrary (the behaviour tree editor lists them by these names).
 		inline constexpr const char* kOpponentTree = "Opponent";	// defenders: every opponent on the layout
 		inline constexpr const char* kTeammateTree = "Team-mate";
 		inline constexpr const char* kChaserTree = "Chaser";		// the ENDLESS chaser, a role of its own
+		inline constexpr const char* kPresserTree = "Presser";		// the opponent taking the player on, while he does
 
 		/**
-		 * Registers every condition and action by name, and the three trees as written in code (the
+		 * Registers every condition and action by name, and the four trees as written in code (the
 		 * defaults), in the library. The game calls it once at start-up, before loading tree files.
 		 */
 		void RegisterAi(ai::TreeLibrary& library);
@@ -532,6 +662,7 @@ namespace ge
 		const ai::BehaviorTree& GetOpponentTree();
 		const ai::BehaviorTree& GetTeammateTree();
 		const ai::BehaviorTree& GetChaserTree();
+		const ai::BehaviorTree& GetPresserTree();
 
 		/**
 		 * Gives the agent its tree and identity and forgets everything it knew (a new layout: it has to

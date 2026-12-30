@@ -2,9 +2,12 @@
 
 #include "core/JsonFwd.h"
 #include "ai/Perception.h"
+#include "game/BallComponent.h"
 #include "game/EndlessDirector.h"
 #include "game/FootballAi.h"
+#include "game/Formation.h"
 #include "game/TeamRules.h"
+#include "game/Upgrades.h"
 #include "scene/Component.h"
 #include "scene/GameObject.h"
 
@@ -20,7 +23,6 @@
 namespace ge
 {
 	class AiManagerComponent;
-	class BallComponent;
 	class BotComponent;
 	class DeadZoneComponent;
 	class PlayerComponent;
@@ -65,6 +67,8 @@ namespace ge
 		float ZoneGapMeters = 0.f;		// how far behind him the dead zone is
 		bool CaughtByZone = false;		// the run ended in the zone (not out of lives)
 
+		int UpgradeIn = 0;				// passes to complete until the next upgrade (0: none to come)
+
 		DrillMessage ResultMessage = DrillMessage::None;
 		int ResultLivesLeft = -1;		// 0 or more: the message also says how many lives are left
 		DirectX::XMFLOAT3 ResultColor = { 1.f, 1.f, 1.f };
@@ -102,6 +106,13 @@ namespace ge
 	 *
 	 * Free play: the same drill to practise in, with its own start level, lives and time on the ball
 	 * (FreePlayLevel, FreePlayLives, FreePlayTime).
+	 *
+	 * After a number of passes an opponent takes the player on, one against one, while the others share
+	 * out his man (AI Manager > Characters > Presser). Not in ENDLESS: the chaser is its own.
+	 *
+	 * On level 5 and in ENDLESS the run gets harder and the player better, a little at a time: every few
+	 * rounds the AI director turns the opponents up where he is weakest (EndlessDirector), and every few
+	 * passes completed he picks one of three upgrades (Upgrades). Both are for the run only.
 	 *
 	 * ENDLESS (an engine addition, not in the UE game): the same drill on a field that never ends,
 	 * with the dead zone (DeadZone slot) following at a constant speed from behind. Team-mates stand in
@@ -175,6 +186,8 @@ namespace ge
 
 		/** Called by the player's kick (PlayerComponent::OnKicked). */
 		void HandlePlayerKick(float powerScale);
+		/** Called by his fake one (PlayerComponent::OnFaked) with the velocity it would have had. */
+		void HandlePlayerFake(const DirectX::XMFLOAT3& velocity);
 
 		/** The spawned player (play mode), or null. */
 		PlayerComponent* GetPlayer() const;
@@ -208,8 +221,15 @@ namespace ge
 		bool HideSceneBots = true;			// hide the bots placed in the editor (the templates too) while playing
 		bool StartInMenu = true;			// open on the main menu; off: straight into the drill
 		bool StartOnCentreSpot = true;		// START GAME and ENDLESS put the player on the centre spot, facing along the pitch (+X)
+		// START GAME and FREE PLAY: the player picks a place in a 4-3-3 before the game (see Formation.h),
+		// and the team-mates stand in the places round his, most of them in his own line. Off: the old
+		// layout round the centre spot (Teams and layout).
+		bool UseFormation = true;
+		int PlayerPlace = 5;				// 0..9: LB LCB RCB RB LM CM RM LW ST RW; the menu starts on it
+		float FormationJitter = 250.f;		// cm: up to this far from the exact place, along and across the pitch
+		float FormationMaxDistance = 6000.f;	// cm: anyone further from the player is brought in to this
 		// START GAME: before the bots take new places, the player (with the ball and the bot who has it) is
-		// moved back to the centre spot, all by the same offset, so the new places are never in the stands.
+		// moved back to the centre spot (or his place), all by the same offset, so the new places are never in the stands.
 		bool RecentreOnLayout = true;
 		float RecentreBeyond = 0.f;			// cm from the centre spot; nearer than this he is left where he is
 
@@ -221,9 +241,12 @@ namespace ge
 		int ClockMidPass = 100;
 		int ClockMinPass = 200;
 
-		// Teams
+		// Teams: START GAME and FREE PLAY ...
 		int NumTeammates = 6;				// one per zone (see ZoneLayout)
 		int NumOpponents = 5;				// one more joins on level 4; never more than there are team-mates
+		// ... and ENDLESS
+		int EndlessNumTeammates = 6;
+		int EndlessNumOpponents = 5;		// one more from level 4, as above
 
 		// Layout (cm, degrees)
 		float MinPassDistance = 800.f;		// team-mates stand between these distances from the player
@@ -264,8 +287,21 @@ namespace ge
 		const football::AiProfile& GetAiProfile() const;
 		/** The world the AI read on its last think (the AI debugger and the tests look at it). */
 		const football::World& GetAiWorld() const { return m_AiWorld; }
-		/** ENDLESS AI director (AI Manager > Endless AI director): the record, its decisions, the knobs it turned. */
+		/** The AI director (AI Manager > AI director): the record, its decisions, the knobs it turned. */
 		football::EndlessDirector& GetDirector() { return m_Director; }
+		/** Does it work in this run, on this level (EndlessDirectorSettings)? */
+		bool IsDirected() const;
+
+		// ---- Upgrades: every few passes the player picks a card, for the rest of the run (Upgrades.h) ----
+		football::UpgradeSettings Upgrades;
+		/** What he has picked in this run, and the cards on the table. */
+		football::RunUpgrades& GetRunUpgrades() { return m_Upgrades; }
+		const football::RunUpgrades& GetRunUpgrades() const { return m_Upgrades; }
+		/** Do passes count towards one in this run, on this level (UpgradeSettings)? */
+		bool HasUpgrades() const;
+		/** Lays out cards now, if there is anything left to pick. The HUD shows them and the game waits. */
+		void OfferUpgrades();
+
 		/**
 		 * Loaded from a scene saved before the AI Manager existed: the AI settings that were in this Game
 		 * Manager (its whole JSON; AiManagerComponent::Load reads the same keys). ScanPassGame moves them
@@ -275,7 +311,7 @@ namespace ge
 		void ClearLegacyAiSettings() { m_LegacyAi.reset(); }
 		/** The characters this run (football::FriendType / EnemyType values), for the inspector and tests. */
 		uint8_t GetFriendType(int index) const { return index >= 0 && index < (int)m_Friends.size() ? m_Friends[(size_t)index].Type : 0; }
-		uint8_t GetEnemyType(int index) const { return index >= 0 && index < (int)m_Enemies.size() ? m_Enemies[(size_t)index].Type : 0; }
+		uint8_t GetEnemyType(int index) const { return index >= 0 && index < (int)m_Enemies.size() ? GetTypeNow((size_t)index) : 0; }
 		int GetEnemyMarkedFriend(int index) const { return index >= 0 && index < (int)m_Enemies.size() ? m_Enemies[(size_t)index].MarkedFriend : -1; }
 		// ---- Tackles ----
 		/** The nearest active opponent starts a tackle (or a fake one) now, if the player has the ball. */
@@ -328,6 +364,40 @@ namespace ge
 		void ResetChaserStats() { m_ChaserStats = {}; }
 		/** The chaser's bot while one is out (ENDLESS), else null. */
 		const BotComponent* GetChaser() const { return m_Chaser.Active ? GetBot(m_Chaser) : nullptr; }
+		// ---- The presser (AI Manager > Characters > Presser) ----
+		/** Not in ENDLESS, while the player has the ball: the opponent nearest to him takes him on now. */
+		void RequestPresser();
+		/** The opponent taking the player on (index among the opponents), -1: none. */
+		int GetPresser() const { return m_Presser; }
+		/** Who the bots of this run are among real players (AI Manager > Premier League data), for the inspector. */
+		struct PlayerNumbers
+		{
+			std::string Name;
+			football::Line InLine;
+			float TopSpeed;			// cm/s, 0: he has none of his own
+			float ReactionTime;		// s, his character's share included
+			bool OwnReactionTime;	// a real player's (else the level's)
+		};
+		std::vector<PlayerNumbers> GetPlayerNumbers(bool opponents) const;
+		struct PressStats
+		{
+			int Sent = 0;
+			int Tackles = 0;		// crouched to tackle (fakes too)
+			int Won = 0;			// the tackle won the ball (a life lost)
+			int Dodged = 0;			// reached him while he was invincible (a dash)
+			int Missed = 0;			// lunged and did not reach
+			int Blocked = 0;		// a pass went into his body
+		};
+		const PressStats& GetPressStats() const { return m_PressStats; }
+		void ResetPressStats() { m_PressStats = {}; }
+		// ---- The player's fake passes ----
+		struct FakeStats
+		{
+			int Fakes = 0;
+			int Fooled = 0;			// opponents who went for one (each of them counts)
+		};
+		const FakeStats& GetFakeStats() const { return m_FakeStats; }
+		void ResetFakeStats() { m_FakeStats = {}; }
 
 		/** Milliseconds the bots spent thinking last frame (all of them, added up). */
 		float GetThinkMilliseconds() const { return m_ThinkMilliseconds; }
@@ -337,6 +407,10 @@ namespace ge
 		float ScanSpeed = 14.f;				// interpolation speed
 		float EyeHeight = 165.f;			// cm
 		float HoldDistance = 60.f;			// cm from the player's centre to the ball's: capsule radius + ball radius + 15
+		// His dash (Space, with the ball at his feet); a change counts at once, also while playing
+		float DashSpeed = 1200.f;			// cm/s (he walks at PlayerComponent::MaxWalkSpeed, 600)
+		float DashTime = 1.f;				// seconds at that speed (0: he cannot dash)
+		float DashInvulnerableTime = 0.2f;	// seconds at the start of it no tackle can win the ball (0: off)
 		// The player's body, only to be seen (a figure as the team-mates', from their template, in his own kit)
 		bool PlayerBody = true;
 		DirectX::XMFLOAT3 PlayerKitColor = { 0.012f, 0.012f, 0.015f };	// black
@@ -373,6 +447,12 @@ namespace ge
 			float MarkSide = 0.f;			// sideways offset from the passing lane
 			bool Active = true;
 			uint8_t Type = 0;				// football::FriendType or EnemyType, for the run
+			// Who he is among real players, for the run (football::LeagueSettings): the line he plays in, how good he is
+			// (0..1), and which of the two numbers he has when it is one per bot
+			football::Line InLine = football::Line::Midfield;
+			float SpeedRank = 0.5f;
+			float ReactionRank = 0.5f;
+			bool HasSpeed = false;			// his top speed (else his reaction time)
 			int TacklePhase = 0;			// last frame's (football::TacklePhase), to see it change
 			bool TackleResolved = false;	// this lunge (or poke) has already won the ball or been dodged
 			int SneakPhase = 0;				// last frame's (football::SneakPhase), to see it change
@@ -380,6 +460,10 @@ namespace ge
 			bool MarksPassBack = false;		// opponents: marks the team-mate with the ball (stands aside)
 			int CoverFriend = -1;			// opponents: orders from the enemy team rules (TeamRules)
 			DirectX::XMFLOAT2 CoverSpot = { 0.f, 0.f };
+			int CoverOther = -1;			// ... marking two: the other one, and how many opponents are near the pass to each
+			int CoverCrowd = 0;
+			int CoverOtherCrowd = 0;
+			bool Fooled = false;			// opponents: going for a fake pass (to count them)
 			bool Hold = false;				// opponents: switched on a crossing run, holding at HoldSpot
 			DirectX::XMFLOAT2 HoldSpot = { 0.f, 0.f };
 			bool StandDown = false;
@@ -405,15 +489,36 @@ namespace ge
 		std::vector<float> MakeLayoutAngles(int count, bool zones, float spreadHalfAngle, float& jitterOut);
 		/** A character for every bot, for the run (BotTypes). */
 		void RollBotTypes();
+		/** Which player every bot is, for the run (LeagueSettings). */
+		void RollPlayers();
+		/** Has he a real player's top speed (else: reaction time) on this level (LeagueSettings)? */
+		bool HasLeagueNumber(const BotSlot& slot, bool speed) const;
+		/** ... a reaction time of his own? Never the presser: his is set by hand. */
+		bool HasOwnReactionTime(const BotSlot& slot, bool opponent, int type) const;
+		/** His own top speed (cm/s), 0: none, he goes by the Game Manager's speeds. */
+		float GetTopSpeed(const BotSlot& slot) const;
+		/** How late he sees things (s): his own, or the level's (a team-mate 0.15 s), and his character's share of it. */
+		float GetReactionTime(const BotSlot& slot, bool opponent, int type) const;
 		void SpawnPlayer(Scene& scene);
+		/** His dash (the settings above) and what he has got better at in this run. */
+		void ApplyPlayerSettings(PlayerComponent& player) const;
+		/** The curved pass: how the kick he is aiming now would bend (PlayerComponent::PassBend). */
+		void AimCurvedPass(PlayerComponent& player, float deltaSeconds) const;
+		BallComponent::Bend FindPassBend(const PlayerComponent& player, const BallComponent& ball, float most) const;
 		void SetBotActive(BotSlot& slot, bool active);
 		void PutBotsAway();
 		void LayoutBots(int keepFriend, int keepEnemy);
+		/** This run has the player in a place of the formation (never ENDLESS). */
+		bool UsesFormation() const { return UseFormation && !m_Endless; }
+		/** Where the player belongs on the pitch: his place in the formation, or the centre spot. */
+		DirectX::XMFLOAT2 GetPlayerSpot() const;
 		/** Not in ENDLESS: moves the player, the ball and the kept bot together, the player to the centre spot. */
 		void RecentrePlay(int keepFriend, int keepEnemy);
 		void UpdateState(float deltaSeconds);
 		/** The bots think (FootballAi) and are handed their decisions (AFootballDrillManager::UpdateBots, now AI). */
 		void UpdateBots(float deltaSeconds);
+		/** A bot with an order from the AI debugger: his legs do that instead (ai::DebugOrder). */
+		void ObeyOrder(BotComponent& bot) const;
 		/** This frame's snapshot for the AI, and the senses' history. */
 		void BuildAiWorld();
 		/** The enemy team rules (TeamRules): orders for the opponents before they think, swapped marks. */
@@ -422,8 +527,8 @@ namespace ge
 		void UpdateListening();
 		/** Crossing runs: two team-mates close together may swap places through each other (CrossSettings). */
 		void UpdateCrossRuns();
-		// ENDLESS AI director: one level's record. Opened when the ball comes to the player, his view
-		// followed every frame he holds it, the kick noted, closed with the level's outcome.
+		// AI director: one round's record. Opened when the ball comes to the player, his view followed
+		// every frame he holds it, the kick noted, closed with the outcome.
 		void OpenRound();
 		void TrackRound(float deltaSeconds);
 		void RecordKick(float powerScale);
@@ -501,6 +606,7 @@ namespace ge
 		// Play-mode state (meaningless in edit mode; not saved).
 		std::vector<BotSlot> m_Friends;
 		std::vector<BotSlot> m_Enemies;
+		int m_RunFriends = 0;				// the first of m_Friends this many play this run (ENDLESS has its own number)
 		GameObject::Id m_Player = GameObject::kInvalidId;
 		State m_State = State::NotStarted;
 		float m_StateTime = 0.f;
@@ -519,11 +625,16 @@ namespace ge
 		double m_CrossNextCheck = 0.0;
 		int m_ListenTells = 0;
 		int m_CrossRuns = 0;
-		// ENDLESS AI director
+		// Upgrades
+		football::RunUpgrades m_Upgrades;
+		std::mt19937 m_UpgradeRandom;
+		bool m_UpgradeDue = false;						// a choice is due: a moment after the pass arrived
+		// AI director
 		football::EndlessDirector m_Director;
 		football::RoundRecord m_Round;
 		bool m_RoundOpen = false;
 		float m_RoundStart = 0.f;
+		DirectX::XMFLOAT2 m_RoundForward = { 1.f, 0.f };	// "behind" is measured from this (RoundRecord)
 		uint64_t m_RoundViewBins = 0;					// 10-degree sectors of the circle his view has been in
 		std::vector<DirectX::XMFLOAT2> m_RoundViews;	// (seconds, view radians) a frame, while he holds the ball
 		// The ENDLESS chaser: one bot, made at the start of play and shown while one is out. In the AI's
@@ -534,6 +645,23 @@ namespace ge
 		ChaserStats m_ChaserStats;
 		/** Spawns, retires and respawns the chaser (ENDLESS). */
 		void UpdateChaser();
+		// The presser: one of m_Enemies, from the pass back to the next layout, with a tree of his own.
+		int m_Presser = -1;
+		std::vector<int> m_PressMen;	// the team-mates marked when he set off (his own among them)
+		int m_PressLeft = -1;			// his own: the one he left, free until somebody else has him
+		PressStats m_PressStats;
+		/**
+		 * An opponent leaves his man to take the player on: the marker of the team-mate who passed back
+		 * (passer), if he is within PresserSettings::MarkerWithin of the player, else the nearest to the player.
+		 */
+		void StartPress(int passer);
+		/** Is an opponent (but the presser) in the way of a pass from the player to this team-mate? */
+		bool IsPassCovered(int friendIndex) const;
+		/** An opponent's character as the AI has it now: the presser's while he is one. */
+		uint8_t GetTypeNow(size_t enemy) const { return (int)enemy == m_Presser ? (uint8_t)football::EnemyType::Presser : m_Enemies[enemy].Type; }
+		// The player's fake passes
+		football::FakePass m_Fake;
+		FakeStats m_FakeStats;
 
 		// ---- Bots are solid to each other ----
 		/**

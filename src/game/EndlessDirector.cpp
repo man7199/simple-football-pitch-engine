@@ -66,7 +66,7 @@ namespace ge::football
 		};
 
 		/**
-		 * Every value a knob sets. Knobs on the levels' settings set all five (ENDLESS goes through the
+		 * Every value a knob sets. Knobs on the levels' settings set all five (a run goes through the
 		 * levels as it speeds up), the hardest first (shown as its value). Empty: not in use now (its
 		 * feature is off).
 		 */
@@ -91,7 +91,7 @@ namespace ge::football
 			case kCloseDown: out.push_back(&game.CloseDownSpeedScale); break;
 			case kTackle: if (ai.Tackles.Enabled) out.push_back(&ai.Tackles.Chance); break;
 			case kInterceptRange: levels(&AiProfile::InterceptRange); break;
-			case kReaction: levels(&AiProfile::ReactionTime); break;
+			case kReaction: if (!ai.League.ReplacesReactionTime()) levels(&AiProfile::ReactionTime); break;	// (else every bot has his own)
 			case kPredict: levels(&AiProfile::PredictManFor); break;
 			case kHeadTurn: levels(&AiProfile::HeadTurnRate); break;
 			case kReadEyes: levels(&AiProfile::ReadTheEyes); break;
@@ -267,11 +267,11 @@ namespace ge::football
 	{
 		char text[1400];
 		std::snprintf(text, sizeof(text),
-			"Levels: %d (passes to a team-mate: %d).\n"
+			"Rounds: %d (passes to a team-mate: %d).\n"
 			"Outcomes: completed %s, intercepted or nobody got it %s, tackled or stolen %s, too slow or caught %s.\n"
 			"Decision: %.1f s on average (%s of the time on the clock).\n"
 			"Kick power: %s of a full charge on average; weak kicks (under 30%%): %s.\n"
-			"Looking around: his view swept %s of the circle on average; looked behind him in %s of levels.\n"
+			"Looking around: his view swept %s of the circle on average; looked behind him in %s of rounds.\n"
 			"Looked at the man he passed to for %s of the decision.\n"
 			"Passes to a man whose marker was not looking at him: %s. To a man on a crossing run: %s.\n"
 			"Direction: left %s, right %s, backward %s.\n"
@@ -325,7 +325,7 @@ namespace ge::football
 		habit(passes && std::fabs(s.Left - s.Right) > 0.4f, "passes mostly to one side", { { kGapLean, 1.5f } });
 		habit(passes && s.Short > 0.6f, "short passes", { { kTightMark, 1.f }, { kLaneBlocker, 1.5f } });
 		habit(passes && s.Long > 0.4f, "long passes", { { kInterceptRange, 2.f }, { kVisionRange, 1.f } });
-		habit(s.Completed >= 0.9f, "wins nearly every level", { { kEnemySpeed, 0.5f }, { kReaction, 0.5f } });
+		habit(s.Completed >= 0.9f, "wins nearly every round", { { kEnemySpeed, 0.5f }, { kReaction, 0.5f } });
 
 		// The strongest, that can still turn.
 		std::vector<int> order;
@@ -357,13 +357,13 @@ namespace ge::football
 		if (failed >= 0.5f)
 		{
 			decision.Changes.clear();
-			decision.Reason += " (no change: he lost " + Percent(failed) + " of the levels)";
+			decision.Reason += " (no change: he lost " + Percent(failed) + " of the rounds)";
 		}
 		else if (failed >= 0.3f && !decision.Changes.empty())
 		{
 			decision.Changes.resize(1);
 			decision.Changes[0].Steps = 1;
-			decision.Reason += " (one step only: he lost " + Percent(failed) + " of the levels)";
+			decision.Reason += " (one step only: he lost " + Percent(failed) + " of the rounds)";
 		}
 	}
 
@@ -429,9 +429,9 @@ namespace ge::football
 		char line[512];
 		std::snprintf(line, sizeof(line),
 			"You tune the opponents in a football passing game so that it gets harder for this player, aimed at his habits.\n"
-			"You get how he played the last levels, and the knobs you may turn. Choose at most %d knobs, each by 1 step "
+			"You get how he played the last rounds, and the knobs you may turn. Choose at most %d knobs, each by 1 step "
 			"(or %d steps when the habit is strong and he wins easily). Choose only knobs whose 'use when' matches what "
-			"the figures show. If he already loses many levels, choose fewer or none.\n"
+			"the figures show. If he already loses many rounds, choose fewer or none.\n"
 			"Answer with JSON only: {\"changes\":[{\"knob\":\"<id>\",\"steps\":1}],\"reason\":\"<one short sentence>\"}\n"
 			"Knobs:\n",
 			std::max(settings.MaxChanges, 0), std::max(settings.MaxStepsPerChange, 1));
@@ -516,7 +516,7 @@ namespace ge::football
 		const EndlessDirectorSettings& settings = ai.Director;
 		if (!settings.Enabled || m_Phase != Phase::Recording)
 		{
-			return;	// off, or a decision is on its way: this level is not counted (the next batch starts after it)
+			return;	// off, or a decision is on its way: this round is not counted (the next batch starts after it)
 		}
 		m_Rounds.push_back(round);
 		if ((int)m_Rounds.size() >= std::max(settings.LevelsPerBatch, 1))
@@ -548,7 +548,7 @@ namespace ge::football
 			{
 				m_Phase = Phase::Waiting;
 				m_AskedAt = RealSeconds();
-				GE_LOG("ENDLESS director: asking the model about %d levels", (int)m_Rounds.size());
+				GE_LOG("AI director: asking the model about %d rounds", (int)m_Rounds.size());
 				return;
 			}
 		}
@@ -609,7 +609,7 @@ namespace ge::football
 		m_Staged = std::move(decision);
 		m_Last = m_Staged;
 		m_Phase = Phase::Staged;
-		GE_LOG("ENDLESS director (%s): %d change(s). %s", m_Staged.Source.c_str(), (int)m_Staged.Changes.size(), m_Staged.Reason.c_str());
+		GE_LOG("AI director (%s): %d change(s). %s", m_Staged.Source.c_str(), (int)m_Staged.Changes.size(), m_Staged.Reason.c_str());
 	}
 
 	void EndlessDirector::OnLevelStart(AiManagerComponent& ai, GameManagerComponent& game)
@@ -619,7 +619,7 @@ namespace ge::football
 			return;
 		}
 		Apply(ai, game);
-		m_Rounds.clear();	// the record starts again from this level
+		m_Rounds.clear();	// the record starts again from this round
 		m_Phase = Phase::Recording;
 	}
 

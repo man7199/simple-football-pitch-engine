@@ -28,6 +28,13 @@ namespace ge
 				chaser.ReactionScale = Chaser.ReactionScale;
 				return chaser;	// its speed is its own (ChaserSettings::Speed), set by its tree
 			}
+			if (type == (int)football::EnemyType::Presser)
+			{
+				football::CharacterSettings presser;
+				presser.ReactionScale = Presser.ReactionScale;
+				presser.ReactionMin = Presser.ReactionMin;
+				return presser;	// the same: PresserSettings::Speed
+			}
 			return Enemies[type >= 0 && type < football::kRolledEnemyTypeCount ? type : 0];
 		}
 		return Friends[type >= 0 && type < football::kFriendTypeCount ? type : 0];
@@ -53,6 +60,7 @@ namespace ge
 		case football::EnemyType::Shadow: return "Hides behind his man, out of the lane, and steps into it at once when you look at him.";
 		case football::EnemyType::Sneak: return "Sneaks up behind you to steal the ball as soon as you stop looking at him: sooner, from further and faster than the others (Sneak and steal > E4).";
 		case football::EnemyType::Chaser: return "ENDLESS only: comes from behind you and runs you down, then tackles (with the crouch) when he gets close while you have the ball. One at a time.";
+		case football::EnemyType::Presser: return "START GAME and FREE PLAY, after a number of passes: when your team-mate passes back to you, his marker (or the opponent nearest to you) leaves his man and runs at you, looking back at that man to see where he is going and blocking the pass to there, faces up to you and tackles. The others change men to cover for him, and one of them marks two.";
 		default: return "Marks his man: holds the passing lane from what he believes, reads your eyes, checks his shoulder, cuts out passes he sees, tackles and sneaks up like the rest.";
 		}
 	}
@@ -105,6 +113,8 @@ namespace ge
 		f4.LookAhead = std::clamp(f4.LookAhead, 50.f, 3000.f);
 		f4.Repick = std::clamp(f4.Repick, 0.1f, 10.f);
 		football::ChaserSettings& chaser = Chaser;
+		chaser.AfterPasses = std::clamp(chaser.AfterPasses, 0, 9999);
+		chaser.Chance = std::clamp(chaser.Chance, 0.f, 1.f);
 		chaser.Speed = std::clamp(chaser.Speed, 0.f, 3000.f);
 		chaser.SpawnDistanceMin = std::clamp(chaser.SpawnDistanceMin, 300.f, 20000.f);
 		chaser.SpawnDistanceMax = std::clamp(chaser.SpawnDistanceMax, chaser.SpawnDistanceMin, 20000.f);
@@ -112,6 +122,37 @@ namespace ge
 		chaser.RespawnDelayMax = std::clamp(chaser.RespawnDelayMax, chaser.RespawnDelayMin, 120.f);
 		chaser.GiveUpDistance = std::max(chaser.GiveUpDistance, chaser.SpawnDistanceMax + 500.f);
 		chaser.ReactionScale = std::clamp(chaser.ReactionScale, 0.f, 5.f);
+
+		football::PresserSettings& p = Presser;
+		p.AfterPasses = std::clamp(p.AfterPasses, 0, 9999);
+		p.Chance = std::clamp(p.Chance, 0.f, 1.f);
+		p.MarkerWithin = std::clamp(p.MarkerWithin, 0.f, 20000.f);
+		p.Speed = std::clamp(p.Speed, 0.f, 3000.f);
+		p.ReactionScale = std::clamp(p.ReactionScale, 0.f, 5.f);
+		p.ReactionMin = std::clamp(p.ReactionMin, 0.f, 2.f);
+		p.StandOff = std::clamp(p.StandOff, 80.f, 2000.f);
+		p.TackleAfterMin = std::clamp(p.TackleAfterMin, 0.f, 60.f);
+		p.TackleAfterMax = std::clamp(p.TackleAfterMax, p.TackleAfterMin, 60.f);
+		p.FakeCrouch = std::clamp(p.FakeCrouch, 0.f, 1.f);
+		p.FallsForFake = std::clamp(p.FallsForFake, 0.f, 1.f);
+		p.BlockPass = std::clamp(p.BlockPass, 0.f, 1.f);
+		p.LookBackEvery = std::clamp(p.LookBackEvery, 0.f, 60.f);
+		p.WatchFor = std::clamp(p.WatchFor, 0.f, 5.f);
+		p.PredictAhead = std::clamp(p.PredictAhead, 0.f, 5.f);
+		p.ViewCone = std::clamp(p.ViewCone, 0.f, 360.f);
+		p.ShiftSpeedScale = std::clamp(p.ShiftSpeedScale, 1.f, 4.f);
+		p.LaneAngle = std::clamp(p.LaneAngle, 0.f, 180.f);
+		p.LaneDistance = std::clamp(p.LaneDistance, 0.f, 10000.f);
+		p.Lean = std::clamp(p.Lean, 0.5f, 1.f);
+		p.LeanEvery = std::clamp(p.LeanEvery, 0.f, 10.f);
+		football::FakePassSettings& fake = FakePasses;
+		fake.Chance = std::clamp(fake.Chance, 0.f, 1.f);
+		fake.AgainScale = std::clamp(fake.AgainScale, 0.f, 1.f);
+		fake.FooledMin = std::clamp(fake.FooledMin, 0.f, 10.f);
+		fake.FooledMax = std::clamp(fake.FooledMax, fake.FooledMin, 10.f);
+
+		League.FromLevel = std::clamp(League.FromLevel, 1, 5);
+		League.Spread = std::clamp(League.Spread, 0.f, 5.f);
 
 		football::TackleSettings& t = Tackles;
 		t.FromLevel = std::clamp(t.FromLevel, 1, 5);
@@ -174,6 +215,7 @@ namespace ge
 		x.PassApart = std::clamp(x.PassApart, 0.f, 1000.f);
 
 		football::EndlessDirectorSettings& d = Director;
+		d.FromLevel = std::clamp(d.FromLevel, 1, 5);
 		d.LevelsPerBatch = std::clamp(d.LevelsPerBatch, 1, 100);
 		d.MaxChanges = std::clamp(d.MaxChanges, 0, 5);
 		d.MaxStepsPerChange = std::clamp(d.MaxStepsPerChange, 1, 5);
@@ -275,6 +317,8 @@ namespace ge
 		characters["f4"] = std::move(f4);
 		Json chaser = Json::object();
 		chaser["spawn"] = Chaser.Spawn;
+		chaser["afterPasses"] = Chaser.AfterPasses;
+		chaser["chance"] = Chaser.Chance;
 		chaser["speed"] = Chaser.Speed;
 		chaser["spawnDistanceMin"] = Chaser.SpawnDistanceMin;
 		chaser["spawnDistanceMax"] = Chaser.SpawnDistanceMax;
@@ -283,8 +327,50 @@ namespace ge
 		chaser["giveUpDistance"] = Chaser.GiveUpDistance;
 		chaser["reactionScale"] = Chaser.ReactionScale;
 		characters["chaser"] = std::move(chaser);
+		Json presser = Json::object();
+		presser["enabled"] = Presser.Enabled;
+		presser["afterPasses"] = Presser.AfterPasses;
+		presser["chance"] = Presser.Chance;
+		presser["markerWithin"] = Presser.MarkerWithin;
+		presser["speed"] = Presser.Speed;
+		presser["reactionScale"] = Presser.ReactionScale;
+		presser["reactionMin"] = Presser.ReactionMin;
+		presser["standOff"] = Presser.StandOff;
+		presser["tackleAfterMin"] = Presser.TackleAfterMin;
+		presser["tackleAfterMax"] = Presser.TackleAfterMax;
+		presser["goesOnCharge"] = Presser.GoesOnCharge;
+		presser["fakeCrouch"] = Presser.FakeCrouch;
+		presser["fallsForFake"] = Presser.FallsForFake;
+		presser["blockPass"] = Presser.BlockPass;
+		presser["lookBackEvery"] = Presser.LookBackEvery;
+		presser["watchFor"] = Presser.WatchFor;
+		presser["predictAhead"] = Presser.PredictAhead;
+		presser["othersShift"] = Presser.OthersShift;
+		presser["viewCone"] = Presser.ViewCone;
+		presser["shiftSpeedScale"] = Presser.ShiftSpeedScale;
+		presser["laneAngle"] = Presser.LaneAngle;
+		presser["laneDistance"] = Presser.LaneDistance;
+		presser["lean"] = Presser.Lean;
+		presser["leanEvery"] = Presser.LeanEvery;
+		characters["presser"] = std::move(presser);
 		characters["laneBlockerDistance"] = LaneBlockerDistance;
 		out["characters"] = std::move(characters);
+
+		Json fake = Json::object();
+		fake["enabled"] = FakePasses.Enabled;
+		fake["chance"] = FakePasses.Chance;
+		fake["againScale"] = FakePasses.AgainScale;
+		fake["fooledMin"] = FakePasses.FooledMin;
+		fake["fooledMax"] = FakePasses.FooledMax;
+		out["fakePass"] = std::move(fake);
+
+		Json league = Json::object();
+		league["fromLevel"] = League.FromLevel;
+		league["onePerBot"] = League.OnePerBot;
+		league["topSpeed"] = League.TopSpeed;
+		league["reactionTime"] = League.ReactionTime;
+		league["spread"] = League.Spread;
+		out["premierLeague"] = std::move(league);
 
 		Json sneak = Json::object();
 		sneak["enabled"] = Sneak.Enabled;
@@ -351,6 +437,9 @@ namespace ge
 
 		Json director = Json::object();
 		director["enabled"] = Director.Enabled;
+		director["startGame"] = Director.InStartGame;
+		director["freePlay"] = Director.InFreePlay;
+		director["fromLevel"] = Director.FromLevel;
 		director["levelsPerBatch"] = Director.LevelsPerBatch;
 		director["maxChanges"] = Director.MaxChanges;
 		director["maxStepsPerChange"] = Director.MaxStepsPerChange;
@@ -452,6 +541,8 @@ namespace ge
 		ReadField(f4, "repick", ArmsCrossed.Repick);
 		const Json& chaser = JsonGet(characters, "chaser");
 		ReadField(chaser, "spawn", Chaser.Spawn);
+		ReadField(chaser, "afterPasses", Chaser.AfterPasses);	// older files: none (from the start, every time)
+		ReadField(chaser, "chance", Chaser.Chance);
 		ReadField(chaser, "speed", Chaser.Speed);
 		ReadField(chaser, "spawnDistanceMin", Chaser.SpawnDistanceMin);
 		ReadField(chaser, "spawnDistanceMax", Chaser.SpawnDistanceMax);
@@ -459,6 +550,45 @@ namespace ge
 		ReadField(chaser, "respawnDelayMax", Chaser.RespawnDelayMax);
 		ReadField(chaser, "giveUpDistance", Chaser.GiveUpDistance);
 		ReadField(chaser, "reactionScale", Chaser.ReactionScale);
+		const Json& presser = JsonGet(characters, "presser");	// older files: none (the defaults: on, after 10 passes)
+		ReadField(presser, "enabled", Presser.Enabled);
+		ReadField(presser, "afterPasses", Presser.AfterPasses);
+		ReadField(presser, "chance", Presser.Chance);
+		ReadField(presser, "markerWithin", Presser.MarkerWithin);
+		ReadField(presser, "speed", Presser.Speed);
+		ReadField(presser, "reactionScale", Presser.ReactionScale);
+		ReadField(presser, "reactionMin", Presser.ReactionMin);
+		ReadField(presser, "standOff", Presser.StandOff);
+		ReadField(presser, "tackleAfterMin", Presser.TackleAfterMin);
+		ReadField(presser, "tackleAfterMax", Presser.TackleAfterMax);
+		ReadField(presser, "goesOnCharge", Presser.GoesOnCharge);
+		ReadField(presser, "fakeCrouch", Presser.FakeCrouch);
+		ReadField(presser, "fallsForFake", Presser.FallsForFake);
+		ReadField(presser, "blockPass", Presser.BlockPass);	// older files: none (the defaults: in the way, looking back)
+		ReadField(presser, "lookBackEvery", Presser.LookBackEvery);
+		ReadField(presser, "watchFor", Presser.WatchFor);
+		ReadField(presser, "predictAhead", Presser.PredictAhead);
+		ReadField(presser, "othersShift", Presser.OthersShift);
+		ReadField(presser, "viewCone", Presser.ViewCone);	// older files: none (100)
+		ReadField(presser, "shiftSpeedScale", Presser.ShiftSpeedScale);
+		ReadField(presser, "laneAngle", Presser.LaneAngle);
+		ReadField(presser, "laneDistance", Presser.LaneDistance);
+		ReadField(presser, "lean", Presser.Lean);
+		ReadField(presser, "leanEvery", Presser.LeanEvery);
+
+		const Json& fake = JsonGet(in, "fakePass");	// older files: none (the defaults: on)
+		ReadField(fake, "enabled", FakePasses.Enabled);
+		ReadField(fake, "chance", FakePasses.Chance);
+		ReadField(fake, "againScale", FakePasses.AgainScale);
+		ReadField(fake, "fooledMin", FakePasses.FooledMin);
+		ReadField(fake, "fooledMax", FakePasses.FooledMax);
+
+		const Json& league = JsonGet(in, "premierLeague");	// older files: none (the defaults: level 5, one per bot)
+		ReadField(league, "fromLevel", League.FromLevel);
+		ReadField(league, "onePerBot", League.OnePerBot);
+		ReadField(league, "topSpeed", League.TopSpeed);
+		ReadField(league, "reactionTime", League.ReactionTime);
+		ReadField(league, "spread", League.Spread);
 
 		const Json& team = JsonGet(in, "enemyTeamRules");	// older files: none (the defaults: on)
 		ReadField(team, "fromLevel", TeamRules.FromLevel);
@@ -509,6 +639,9 @@ namespace ge
 
 		const Json& director = JsonGet(in, "endlessDirector");	// older files: none (the defaults: on)
 		ReadField(director, "enabled", Director.Enabled);
+		ReadField(director, "startGame", Director.InStartGame);	// older files: none (on, from level 5)
+		ReadField(director, "freePlay", Director.InFreePlay);
+		ReadField(director, "fromLevel", Director.FromLevel);
 		ReadField(director, "levelsPerBatch", Director.LevelsPerBatch);
 		ReadField(director, "maxChanges", Director.MaxChanges);
 		ReadField(director, "maxStepsPerChange", Director.MaxStepsPerChange);

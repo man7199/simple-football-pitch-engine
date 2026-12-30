@@ -60,6 +60,8 @@ namespace ge
 		void StopMoving() { m_HasMoveTarget = false; }
 		/** What the bot turns to watch while standing (normally the ball). */
 		void SetFaceTarget(const DirectX::XMFLOAT2& target) { m_FaceTarget = target; m_HasFaceTarget = true; }
+		/** Also turned to the face target while he moves: he side-steps and runs backwards (off: he turns the way he runs). */
+		void SetFaceWhileMoving(bool face) { m_FaceWhileMoving = face; }
 		/** How fast the head turns towards its look target, in degrees/s (the AI Manager's level setting). */
 		void SetHeadTurnRate(float degreesPerSecond) { m_HeadTurnRate = degreesPerSecond > 1.f ? degreesPerSecond : 1.f; }
 		float GetHeadTurnRate() const { return m_HeadTurnRate; }
@@ -84,6 +86,7 @@ namespace ge
 		// ---- The mind (play mode) ----
 		ai::Agent& GetAgent() { return m_Agent; }
 		const ai::Agent* GetAiAgent() const override { return &m_Agent; }
+		ai::Agent* GetAiAgent() override { return &m_Agent; }
 
 		/** Moves and turns like UE's character movement with AFootballBot's settings, then poses the figure. */
 		void Update(float deltaSeconds) override;
@@ -127,6 +130,7 @@ namespace ge
 	private:
 		bool m_HasMoveTarget = false;
 		bool m_HasFaceTarget = false;
+		bool m_FaceWhileMoving = false;
 		DirectX::XMFLOAT2 m_MoveTarget = { 0.f, 0.f };
 		bool m_BrakeInTime = false;
 		float m_SlowFrom = 0.f;

@@ -311,10 +311,12 @@ namespace ge
 			"\r\n"
 			"Mouse                    look\r\n"
 			"W A S D                  move\r\n"
-			"Space                    dash with the ball at your feet (1 s at twice the speed)\r\n"
+			"Space                    dash: a burst of speed with the ball at your feet\r\n"
 			"Hold left click, let go  charge (0.5 s doubles the power) and kick; look level for a ground\r\n"
 			"                         pass, look up to lift it\r\n"
+			"Right click              while charging: no kick, a fake pass; opponents may go for it\r\n"
 			"Q / E                    glance left / right (scan); a pass goes where you look\r\n"
+			"1 / 2 / 3                pick an upgrade (or click it), every few passes from level 5 on\r\n"
 			"R                        try again when out of lives\r\n"
 			"Esc                      menu (EXIT GAME quits)\r\n";
 	}
@@ -379,6 +381,7 @@ namespace ge
 		out.Eye = player->GetEyePosition();
 		out.Yaw = player->GetYaw() + player->GetScanYaw();
 		out.Pitch = player->GetPitch();
+		out.Wider = player->GetWiderView();
 		return true;
 	}
 

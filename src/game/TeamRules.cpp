@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <utility>
 
 using namespace DirectX;
@@ -26,11 +27,14 @@ namespace ge::football
 				&& input.FriendActive[(size_t)enemy.MarkedFriend];
 		}
 
-		/** One attack at a time: the attacker already at it keeps going; another one that started stops. */
-		void OneAttackAtATime(std::vector<TeamMember>& enemies, TeamRulesState& state)
+		/**
+		 * One attack at a time: the attacker already at it keeps going; another one that started stops.
+		 * The one who takes the player on (presser, -1: none) goes before everybody.
+		 */
+		void OneAttackAtATime(int presser, std::vector<TeamMember>& enemies, TeamRulesState& state)
 		{
-			int keep = -1;
-			if (state.Attacker >= 0 && state.Attacker < (int)enemies.size() && enemies[(size_t)state.Attacker].Attacking)
+			int keep = presser >= 0 && presser < (int)enemies.size() ? presser : -1;
+			if (keep < 0 && state.Attacker >= 0 && state.Attacker < (int)enemies.size() && enemies[(size_t)state.Attacker].Attacking)
 			{
 				keep = state.Attacker;
 			}
@@ -227,9 +231,328 @@ namespace ge::football
 			state.Covering = true;
 		}
 
+		/** What an opponent can be given to mark: one man, or two (he stands between them). */
+		struct Post
+		{
+			int Man = -1;		// -1: nobody, he keeps the man he has
+			int Other = -1;		// the second one of two
+			XMFLOAT2 At = {};
+		};
+
+		/** Who takes which post. */
+		struct HandOut
+		{
+			std::vector<int> PostOf;	// per marker
+			float Longest = 0.f;		// the most that one of their runs costs (GetRunCost)
+			float CutIn = 0.f;			// the most that one of them cuts in (GetCutIn)
+		};
+
+		constexpr float kNever = 1.0e30f;
+
+		/**
+		 * How far the straight way between two places cuts in, in cm: how much nearer to the player it leads
+		 * than either of its ends is. Next to nothing to the next man round him; a lot across the middle,
+		 * past him.
+		 */
+		float GetCutIn(const XMFLOAT2& from, const XMFLOAT2& to, const XMFLOAT2& player)
+		{
+			const float length = std::max(Dist(from, to), 1.f);
+			const XMFLOAT2 way = { (to.x - from.x) / length, (to.y - from.y) / length };
+			const float along = std::clamp((player.x - from.x) * way.x + (player.y - from.y) * way.y, 0.f, length);
+			const float nearest = Dist({ from.x + way.x * along, from.y + way.y * along }, player);
+			return std::max(std::min(Dist(from, player), Dist(to, player)) - nearest, 0.f);
+		}
+
+		/** What a run costs an opponent, in cm: its length and twice what it cuts in. */
+		float GetRunCost(const XMFLOAT2& from, const XMFLOAT2& to, const XMFLOAT2& player)
+		{
+			return Dist(from, to) + 2.f * GetCutIn(from, to, player);
+		}
+
+		/**
+		 * Hands the posts out, one to each of the markers (where they are now; no more of them than posts),
+		 * with the smallest sum of the cubes of what the runs cost: two shifts of 15 m, each to the next man
+		 * along, go before one run of 20 m. cost[set]: the first markers, one each to the posts in the set
+		 * (at most 11 posts, so at most 2048 sets).
+		 */
+		HandOut ShareOut(const std::vector<Post>& posts, const std::vector<XMFLOAT2>& markers, const XMFLOAT2& player)
+		{
+			std::vector<float> run(markers.size() * posts.size(), 0.f);
+			for (size_t m = 0; m < markers.size(); ++m)
+			{
+				for (size_t p = 0; p < posts.size(); ++p)
+				{
+					run[m * posts.size() + p] = posts[p].Man >= 0 ? GetRunCost(markers[m], posts[p].At, player) : 0.f;
+				}
+			}
+			const size_t sets = (size_t)1 << posts.size();
+			std::vector<float> cost(sets, kNever);
+			std::vector<int> last(sets, -1);	// the post the last of those markers got
+			cost[0] = 0.f;
+			size_t bestSet = 0;
+			float bestCost = kNever;
+			for (size_t set = 0; set < sets; ++set)
+			{
+				if (cost[set] >= kNever)
+				{
+					continue;
+				}
+				size_t given = 0;
+				for (size_t rest = set; rest != 0; rest &= rest - 1)
+				{
+					++given;
+				}
+				if (given == markers.size())
+				{
+					if (cost[set] < bestCost)
+					{
+						bestCost = cost[set];
+						bestSet = set;
+					}
+					continue;
+				}
+				for (size_t p = 0; p < posts.size(); ++p)
+				{
+					const size_t next = set | ((size_t)1 << p);
+					const float length = run[given * posts.size() + p];
+					const float sum = cost[set] + length * length * length;
+					if (next != set && sum < cost[next])
+					{
+						cost[next] = sum;
+						last[next] = (int)p;
+					}
+				}
+			}
+			HandOut out;
+			out.PostOf.resize(markers.size(), -1);
+			for (size_t m = markers.size(); m-- > 0;)
+			{
+				const int p = last[bestSet];
+				out.PostOf[m] = p;
+				if (posts[(size_t)p].Man >= 0)
+				{
+					out.Longest = std::max(out.Longest, run[m * posts.size() + (size_t)p]);
+					out.CutIn = std::max(out.CutIn, GetCutIn(markers[m], posts[(size_t)p].At, player));
+				}
+				bestSet &= ~((size_t)1 << p);
+			}
+			return out;
+		}
+
+		/** How far a man is off where the player looks, in degrees (0..180). */
+		float GetOffView(const TeamRulesInput& input, int man)
+		{
+			const XMFLOAT2& at = input.Friends[(size_t)man];
+			const float look = std::atan2(input.PlayerLook.y, input.PlayerLook.x);
+			return XMConvertToDegrees(std::fabs(WrapRadians(std::atan2(at.y - input.Player.y, at.x - input.Player.x) - look)));
+		}
+
+		/**
+		 * One of them has left his man to take the player on: the others, one fewer than the men, change
+		 * men, all at once, each to one near him (ShareOut). Two of the men become one post, stood on their
+		 * middle: the one furthest from the player that he does not see, and the one who goes best with him.
+		 * That is, the first of these that tells two pairs apart:
+		 *   1. nobody has to run past the player for it, to his new man or between the two (one on each side
+		 *      of the player is no pair);
+		 *   2. both are outside the player's view (PresserSettings::ViewCone), or the least inside it;
+		 *   3. the further one of the two is the furthest from the player;
+		 *   4. the other one is far from the player as well, and near him, and the longest run is short.
+		 * Thieves on their man (Fixed) stay.
+		 */
+		void ChangeMenForPresser(const TeamRulesInput& input, std::vector<TeamMember>& enemies, TeamRulesState& state)
+		{
+			std::vector<int> men;
+			for (const int man : input.PressMen)
+			{
+				if (man >= 0 && man < (int)input.Friends.size() && input.FriendActive[(size_t)man] && std::find(men.begin(), men.end(), man) == men.end())
+				{
+					men.push_back(man);
+				}
+			}
+			std::vector<int> markers;
+			for (size_t i = 0; i < enemies.size(); ++i)
+			{
+				const TeamMember& enemy = enemies[i];
+				if (!enemy.Active || (int)i == input.Presser)
+				{
+					continue;
+				}
+				if (enemy.Fixed)
+				{
+					men.erase(std::remove(men.begin(), men.end(), enemy.MarkedFriend), men.end());
+					continue;
+				}
+				markers.push_back((int)i);
+			}
+			if (markers.empty() || men.empty())
+			{
+				return;
+			}
+
+			// The posts, two of the men as one (a and b: which; the same number: nobody has to mark two).
+			const auto getPosts = [&](size_t a, size_t b)
+			{
+				std::vector<Post> posts;
+				if (a != b)
+				{
+					posts.push_back({ men[a], men[b], Mid(input.Friends[(size_t)men[a]], input.Friends[(size_t)men[b]]) });
+				}
+				for (size_t m = 0; m < men.size(); ++m)
+				{
+					if (a == b || (m != a && m != b))
+					{
+						posts.push_back({ men[m], -1, input.Friends[(size_t)men[m]] });
+					}
+				}
+				while (posts.size() < markers.size())
+				{
+					posts.push_back({});	// more of them than posts: somebody keeps the man he has
+				}
+				return posts;
+			};
+			std::vector<XMFLOAT2> from;
+			for (const int marker : markers)
+			{
+				from.push_back(enemies[(size_t)marker].Position);
+			}
+
+			std::vector<Post> posts;
+			HandOut out;
+			if (men.size() <= markers.size())
+			{
+				posts = getPosts(0, 0);
+				out = ShareOut(posts, from, input.Player);
+			}
+			else
+			{
+				constexpr float kPast = 500.f;	// cm: a way that cuts in further than this leads past the player
+				const auto inView = [&](int man) { return std::max(0.5f * input.Press->ViewCone - GetOffView(input, man), 0.f); };
+				// How bad a pair is, in the order above. The least counts.
+				using Bad = std::tuple<float, float, float, float>;
+				Bad best = { kNever, kNever, kNever, kNever };
+				for (size_t a = 0; a < men.size(); ++a)
+				{
+					for (size_t b = a + 1; b < men.size(); ++b)
+					{
+						const XMFLOAT2& at = input.Friends[(size_t)men[a]];
+						const XMFLOAT2& other = input.Friends[(size_t)men[b]];
+						const std::pair<float, float> away = std::minmax({ Dist(at, input.Player), Dist(other, input.Player) });
+						Bad bad = { std::max(GetCutIn(at, other, input.Player) - kPast, 0.f), inView(men[a]) + inView(men[b]), -away.second, Dist(at, other) - away.first };
+						if (bad >= best)
+						{
+							continue;	// the runs only make it worse
+						}
+						std::vector<Post> tryPosts = getPosts(a, b);
+						HandOut tryOut = ShareOut(tryPosts, from, input.Player);
+						std::get<0>(bad) = std::max(std::get<0>(bad), tryOut.CutIn - kPast);
+						std::get<3>(bad) += tryOut.Longest;
+						if (bad < best)
+						{
+							best = bad;
+							posts = std::move(tryPosts);
+							out = std::move(tryOut);
+						}
+					}
+				}
+			}
+			for (size_t m = 0; m < markers.size(); ++m)
+			{
+				const Post& post = posts[(size_t)out.PostOf[m]];
+				if (post.Man >= 0)
+				{
+					enemies[(size_t)markers[m]].MarkedFriend = post.Man;
+				}
+				if (post.Other >= 0)
+				{
+					state.TwoMen = markers[m];
+					state.ManA = post.Man;
+					state.ManB = post.Other;
+				}
+			}
+			++state.Stats.Shifts;
+		}
+
+		/**
+		 * How many opponents (but except) are near the pass to a man: seen from the player at most
+		 * LaneAngle off it, and at most LaneDistance from its line (from him to the man).
+		 */
+		int CountNearPass(const TeamRulesInput& input, const std::vector<TeamMember>& enemies, int man, int except)
+		{
+			const XMFLOAT2& to = input.Friends[(size_t)man];
+			const XMFLOAT2 pass = { to.x - input.Player.x, to.y - input.Player.y };
+			const float length = std::max(std::hypot(pass.x, pass.y), 1.f);
+			int count = 0;
+			for (size_t i = 0; i < enemies.size(); ++i)
+			{
+				if (!enemies[i].Active || (int)i == except)
+				{
+					continue;
+				}
+				const XMFLOAT2 at = { enemies[i].Position.x - input.Player.x, enemies[i].Position.y - input.Player.y };
+				const float off = std::fabs(WrapRadians(std::atan2(at.y, at.x) - std::atan2(pass.y, pass.x)));
+				const float along = std::clamp((at.x * pass.x + at.y * pass.y) / length, 0.f, length);
+				const float away = std::hypot(at.x - pass.x / length * along, at.y - pass.y / length * along);
+				count += off <= XMConvertToRadians(input.Press->LaneAngle) && away <= input.Press->LaneDistance ? 1 : 0;
+			}
+			return count;
+		}
+
+		/**
+		 * One opponent takes the player on: the others have changed men (once, when he set off), and the
+		 * one with two stands between them, Lean of the way to the one who needs him more: fewer
+		 * opponents near the pass to him; the same number, the one the player looks nearer to.
+		 */
+		void MarkForPresser(const TeamRulesInput& input, std::vector<TeamMember>& enemies, TeamRulesState& state)
+		{
+			if (state.ShiftedFor != input.Presser)
+			{
+				state.ShiftedFor = input.Presser;
+				state.TwoMen = -1;
+				state.NextLean = 0.0;
+				ChangeMenForPresser(input, enemies, state);
+			}
+			std::fill(state.GapOf.begin(), state.GapOf.end(), std::pair<int, int>{ -1, -1 });
+			state.Covering = false;
+			if (state.TwoMen < 0 || (!input.PlayerHasBall && !input.Returning))
+			{
+				return;
+			}
+			TeamMember& marker = enemies[(size_t)state.TwoMen];
+			if (!marker.Active || marker.Attacking || !input.FriendActive[(size_t)state.ManA] || !input.FriendActive[(size_t)state.ManB])
+			{
+				return;
+			}
+			if (input.Time >= state.NextLean)
+			{
+				state.NextLean = input.Time + (double)input.Press->LeanEvery;
+				state.CrowdA = CountNearPass(input, enemies, state.ManA, state.TwoMen);
+				state.CrowdB = CountNearPass(input, enemies, state.ManB, state.TwoMen);
+				if (state.CrowdA != state.CrowdB)
+				{
+					state.Toward = state.CrowdA < state.CrowdB ? state.ManA : state.ManB;
+				}
+				else
+				{
+					state.Toward = GetOffView(input, state.ManA) <= GetOffView(input, state.ManB) ? state.ManA : state.ManB;
+				}
+			}
+			const bool towardA = state.Toward == state.ManA;
+			const int other = towardA ? state.ManB : state.ManA;
+			const XMFLOAT2& to = input.Friends[(size_t)state.Toward];
+			const XMFLOAT2& from = input.Friends[(size_t)other];
+			marker.MarkedFriend = state.Toward;
+			marker.CoverFriend = state.Toward;
+			marker.CoverOther = other;
+			marker.CoverCrowd = towardA ? state.CrowdA : state.CrowdB;
+			marker.CoverOtherCrowd = towardA ? state.CrowdB : state.CrowdA;
+			marker.CoverSpot = { from.x + (to.x - from.x) * input.Press->Lean, from.y + (to.y - from.y) * input.Press->Lean };
+		}
+
 		/**
 		 * Swap marks: two markers whose men have crossed (each nearer the other's man) hand them over,
-		 * if it saves them SwapGain of running between them. One swap per look, the best one.
+		 * if it saves them SwapGain of running between them. One swap per look, the best one. Not if it
+		 * leaves one of them a longer run than either has now (GetRunCost): two short ways round the player
+		 * would become one across the middle, which is shorter than both together.
 		 */
 		void SwapMarks(const TeamRulesInput& input, std::vector<TeamMember>& enemies, TeamRulesState& state)
 		{
@@ -255,7 +578,8 @@ namespace ge::football
 					const XMFLOAT2& manB = input.Friends[(size_t)enemies[b].MarkedFriend];
 					const float now = Dist(enemies[a].Position, manA) + Dist(enemies[b].Position, manB);
 					const float swapped = Dist(enemies[a].Position, manB) + Dist(enemies[b].Position, manA);
-					if (now - swapped > bestGain)
+					const auto run = [&](size_t enemy, const XMFLOAT2& man) { return GetRunCost(enemies[enemy].Position, man, input.Player); };
+					if (now - swapped > bestGain && std::max(run(a, manB), run(b, manA)) <= std::max(run(a, manA), run(b, manB)))
 					{
 						bestGain = now - swapped;
 						bestA = (int)a;
@@ -352,19 +676,36 @@ namespace ge::football
 		for (TeamMember& enemy : enemies)
 		{
 			enemy.CoverFriend = -1;
+			enemy.CoverOther = -1;
 			enemy.StandDown = false;
 		}
 		const TeamRulesSettings& settings = *input.Settings;
-		if (settings.OneAttackAtATime)
+		if (input.On && settings.OneAttackAtATime)
 		{
-			OneAttackAtATime(enemies, state);
+			OneAttackAtATime(input.Presser, enemies, state);
 		}
 		else
 		{
 			state.Attacker = -1;
 		}
-		CoverTheGaps(input, enemies, state);
-		SwitchOnCross(input, enemies, state);
-		SwapMarks(input, enemies, state);
+		const bool shift = input.Presser >= 0 && input.Press != nullptr && input.Press->OthersShift;
+		if (shift)
+		{
+			MarkForPresser(input, enemies, state);
+		}
+		else
+		{
+			state.ShiftedFor = -1;
+			state.TwoMen = -1;
+		}
+		if (input.On)
+		{
+			if (!shift)
+			{
+				CoverTheGaps(input, enemies, state);
+			}
+			SwitchOnCross(input, enemies, state);
+			SwapMarks(input, enemies, state);
+		}
 	}
 }

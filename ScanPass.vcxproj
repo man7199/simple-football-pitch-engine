@@ -121,8 +121,11 @@
     <ClCompile Include="src\game\ScanPassGame.cpp" />
     <ClCompile Include="src\game\SoundEvents.cpp" />
     <ClCompile Include="src\game\EndlessDirector.cpp" />
+    <ClCompile Include="src\game\LeagueData.cpp" />
     <ClCompile Include="src\game\LlmDirector.cpp" />
+    <ClCompile Include="src\game\Formation.cpp" />
     <ClCompile Include="src\game\TeamRules.cpp" />
+    <ClCompile Include="src\game\Upgrades.cpp" />
     <ClCompile Include="src\ui\GameHud.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -143,8 +146,11 @@
     <ClInclude Include="src\game\ScanPassGame.h" />
     <ClInclude Include="src\game\SoundEvents.h" />
     <ClInclude Include="src\game\EndlessDirector.h" />
+    <ClInclude Include="src\game\LeagueData.h" />
     <ClInclude Include="src\game\LlmDirector.h" />
+    <ClInclude Include="src\game\Formation.h" />
     <ClInclude Include="src\game\TeamRules.h" />
+    <ClInclude Include="src\game\Upgrades.h" />
     <ClInclude Include="src\ui\GameHud.h" />
   </ItemGroup>
   <ItemGroup>

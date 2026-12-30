@@ -42,6 +42,17 @@ namespace ge
 {
 	namespace
 	{
+		/** A vertical field of view with so many degrees more across the screen (none: exactly the same). */
+		float Widen(float verticalFov, float aspect, float degrees)
+		{
+			if (degrees <= 0.f || aspect <= 0.f)
+			{
+				return verticalFov;
+			}
+			const float across = 2.f * std::atan(std::tan(0.5f * verticalFov) * aspect) + XMConvertToRadians(degrees);
+			return 2.f * std::atan(std::tan(0.5f * std::min(across, XMConvertToRadians(160.f))) / aspect);
+		}
+
 		/**
 		 * Distance along the ray to an axis-aligned box (the slab method): the ray is inside the box where
 		 * it is between both planes of all three axes at once. 0 if the ray starts inside, -1 if it misses.
@@ -802,6 +813,10 @@ namespace ge
 		{
 			camera.SetPosition(view.Eye);
 			camera.SetRotation(view.Yaw, view.Pitch);
+			camera.SetVerticalFov(Widen(m_SavedCameraFov, camera.GetAspectRatio(), view.Wider));
+		}
+		else if (m_FreeCameraInPlay)
+		{
 			camera.SetVerticalFov(m_SavedCameraFov);
 		}
 
@@ -2534,6 +2549,18 @@ namespace ge
 			return running;
 		}
 
+		/** The AI debugger's order to it, in a few words. */
+		std::string GetOrderText(const ai::DebugOrder& order)
+		{
+			if (order.What != ai::DebugOrder::Kind::Run)
+			{
+				return order.What == ai::DebugOrder::Kind::Stop ? "told to stop" : "";
+			}
+			char text[48];
+			std::snprintf(text, sizeof(text), "told to run, %.0f cm/s", order.Speed);
+			return text;
+		}
+
 		XMFLOAT3 OnGround(const XMFLOAT3& p)
 		{
 			return { p.x, p.y, 2.f };
@@ -2738,12 +2765,21 @@ namespace ge
 				ImGui::TextUnformatted(agent.Agent->GetTree()->GetName().c_str());
 				ImGui::TableNextColumn();
 				const char* action = GetRunningAction(*agent.Agent);
-				ImGui::TextUnformatted(action != nullptr ? action : "-");
+				if (agent.Agent->Order.IsSet())
+				{
+					ImGui::TextColored(ImVec4(1.f, 0.75f, 0.3f, 1.f), "%s", GetOrderText(agent.Agent->Order).c_str());
+				}
+				else
+				{
+					ImGui::TextUnformatted(action != nullptr ? action : "-");
+				}
 				ImGui::TableNextColumn();
 				ImGui::TextUnformatted(agent.Agent->DebugNote.empty() ? "-" : agent.Agent->DebugNote.c_str());
 			}
 			ImGui::EndTable();
 		}
+
+		DrawAiOrders();
 
 		if (selected == nullptr)
 		{
@@ -2879,6 +2915,158 @@ namespace ge
 		ImGui::End();
 	}
 
+	void Editor::DrawAiOrders()
+	{
+		if (!ImGui::CollapsingHeader("Orders (to test the others)", ImGuiTreeNodeFlags_DefaultOpen))
+		{
+			return;
+		}
+		// The agents again, to change them this time.
+		struct Target
+		{
+			GameObject::Id Id;
+			ai::Agent* Agent;
+		};
+		std::vector<Target> all;
+		const ai::Agent* selected = nullptr;
+		for (const std::unique_ptr<GameObject>& object : m_Context.SceneToEdit->GetObjects())
+		{
+			for (const std::unique_ptr<Component>& component : object->GetComponents())
+			{
+				ai::AgentOwner* owner = object->IsActive() ? dynamic_cast<ai::AgentOwner*>(component.get()) : nullptr;
+				ai::Agent* agent = owner != nullptr ? owner->GetAiAgent() : nullptr;
+				if (agent != nullptr && agent->GetTree() != nullptr)
+				{
+					all.push_back({ object->GetId(), agent });
+					selected = object->GetId() == m_Selection ? agent : selected;
+				}
+			}
+		}
+		ImGui::TextDisabled("Only the legs obey: they go on looking and thinking. Until released.");
+		ImGui::TextUnformatted("To");
+		ImGui::SameLine();
+		const auto to = [this](const char* label, AiOrderTo who)
+		{
+			if (ImGui::RadioButton(label, m_AiOrderTo == who))
+			{
+				m_AiOrderTo = who;
+			}
+		};
+		to("the selected one", AiOrderTo::Selected);
+		ImGui::SameLine();
+		to("all with its tree", AiOrderTo::ItsTree);
+		ImGui::SetItemTooltip("All the team-mates, or all the opponents: whichever the selected one is.");
+		ImGui::SameLine();
+		to("everyone", AiOrderTo::Everyone);
+
+		const auto give = [&](const ai::DebugOrder& order)
+		{
+			for (const Target& target : all)
+			{
+				const bool his = m_AiOrderTo == AiOrderTo::Everyone || (m_AiOrderTo == AiOrderTo::Selected && target.Id == m_Selection)
+					|| (m_AiOrderTo == AiOrderTo::ItsTree && selected != nullptr && target.Agent->GetTree() == selected->GetTree());
+				if (his)
+				{
+					target.Agent->Order = order;
+				}
+			}
+		};
+		ImGui::BeginDisabled(m_AiOrderTo != AiOrderTo::Everyone && selected == nullptr);
+
+		// A pad of arrows round STOP: the way they point is the way he runs on the screen now (up: away from
+		// the camera). He keeps to that direction on the pitch when the camera turns.
+		const float size = ImGui::GetFrameHeight() * 1.7f;
+		const float cameraYaw = m_Context.ViewCamera->GetYaw();
+		ImGui::BeginGroup();
+		for (int row = 0; row < 3; ++row)
+		{
+			for (int column = 0; column < 3; ++column)
+			{
+				if (column > 0)
+				{
+					ImGui::SameLine(0.f, 3.f);
+				}
+				ImGui::PushID(row * 3 + column);
+				const float right = (float)(column - 1);
+				const float up = (float)(1 - row);
+				if (row == 1 && column == 1)
+				{
+					if (ImGui::Button("Stop", ImVec2(size, size)))
+					{
+						ai::DebugOrder order;
+						order.What = ai::DebugOrder::Kind::Stop;
+						give(order);
+					}
+					ImGui::SetItemTooltip("Stands where he is.");
+				}
+				else
+				{
+					if (ImGui::Button("##run", ImVec2(size, size)))
+					{
+						const float yaw = cameraYaw + std::atan2(right, up);
+						ai::DebugOrder order;
+						order.What = ai::DebugOrder::Kind::Run;
+						order.Direction = { std::cos(yaw), std::sin(yaw) };
+						order.Speed = m_AiOrderSpeed;
+						give(order);
+					}
+					ImGui::SetItemTooltip("Runs this way, as you see it now, at the speed set here, to the edge of the pitch.");
+					// The arrow.
+					const ImVec2 low = ImGui::GetItemRectMin();
+					const ImVec2 high = ImGui::GetItemRectMax();
+					const ImVec2 middle((low.x + high.x) * 0.5f, (low.y + high.y) * 0.5f);
+					const float length = std::sqrt(right * right + up * up);
+					const ImVec2 way(right / length, -up / length);
+					const float reach = size * 0.28f;
+					const ImVec2 tip(middle.x + way.x * reach, middle.y + way.y * reach);
+					const ImVec2 back(middle.x - way.x * reach * 0.5f, middle.y - way.y * reach * 0.5f);
+					const ImVec2 side(-way.y * reach * 0.7f, way.x * reach * 0.7f);
+					ImGui::GetWindowDrawList()->AddTriangleFilled(tip, ImVec2(back.x + side.x, back.y + side.y), ImVec2(back.x - side.x, back.y - side.y),
+						ImGui::GetColorU32(ImGuiCol_Text));
+				}
+				ImGui::PopID();
+			}
+		}
+		ImGui::EndGroup();
+
+		ImGui::SameLine(0.f, 14.f);
+		ImGui::BeginGroup();
+		ImGui::SetNextItemWidth(150.f);
+		if (ImGui::DragFloat("Speed", &m_AiOrderSpeed, 5.f, 0.f, 1200.f, "%.0f cm/s", ImGuiSliderFlags_AlwaysClamp))
+		{
+			// Those running on an order keep to it at the new speed.
+			for (const Target& target : all)
+			{
+				target.Agent->Order.Speed = m_AiOrderSpeed;
+			}
+		}
+		if (ImGui::Button("Release"))
+		{
+			give(ai::DebugOrder());
+		}
+		ImGui::SetItemTooltip("Back to moving as its tree wants.");
+		ImGui::EndDisabled();
+		int ordered = 0;
+		for (const Target& target : all)
+		{
+			ordered += target.Agent->Order.IsSet() ? 1 : 0;
+		}
+		ImGui::BeginDisabled(ordered == 0);
+		if (ImGui::Button("Release everyone"))
+		{
+			for (const Target& target : all)
+			{
+				target.Agent->Order = ai::DebugOrder();
+			}
+		}
+		ImGui::EndDisabled();
+		if (ordered > 0)
+		{
+			ImGui::TextColored(ImVec4(1.f, 0.75f, 0.3f, 1.f), "%d on an order", ordered);
+		}
+		ImGui::EndGroup();
+	}
+
 	void Editor::AddAiDebugShapes()
 	{
 		DebugDraw& draw = DebugDraw::Get();
@@ -2926,6 +3114,10 @@ namespace ge
 				const char* action = GetRunningAction(agent);
 				label = action != nullptr ? action : "-";
 			}
+			if (agent.Order.IsSet())
+			{
+				label += (label.empty() ? "" : "\n") + GetOrderText(agent.Order);
+			}
 			const int teamState = agent.Board.Get<int>("Debug.TeamState", 0);
 			if (view.Team && !agent.DebugNote.empty())
 			{
@@ -2939,6 +3131,10 @@ namespace ge
 			if (view.Team && BoardPoint(agent, "Debug.Man", point))
 			{
 				draw.AddLine(feet, OnGround(point), TeamStateColor(teamState), teamState != 0 ? 2.f : 1.f);
+			}
+			if (view.Team && BoardPoint(agent, "Debug.Man2", point))
+			{
+				draw.AddLine(feet, OnGround(point), TeamStateColor(teamState), 1.f);	// he has two: the one he leans off
 			}
 
 			if (view.GuessMan && BoardPoint(agent, "Debug.GuessMan", point))
@@ -3468,6 +3664,7 @@ namespace ge
 		ImGui::SeparatorText("Playing (Ctrl+P)");
 		ImGui::BulletText("Mouse: look (no button needed);  W A S D: move;  Space: dash with the ball (double speed, 1 s)");
 		ImGui::BulletText("Hold left click: charge a kick, release to kick;  Q / E: scan");
+		ImGui::BulletText("Right click while charging: no kick, a fake pass");
 		ImGui::BulletText("R: try again / ball to your feet;  Esc: the game's menu;  Tab: hide / show the editor");
 		ImGui::BulletText("Ctrl+P or EXIT GAME: back to the editor");
 		ImGui::End();

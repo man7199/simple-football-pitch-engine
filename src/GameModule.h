@@ -41,6 +41,7 @@ namespace ge
 		DirectX::XMFLOAT3 Eye = {};
 		float Yaw = 0.f;		// radians, like Camera
 		float Pitch = 0.f;
+		float Wider = 0.f;		// degrees more across the screen than the camera's own field of view
 	};
 
 	/**

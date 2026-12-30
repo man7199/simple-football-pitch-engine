@@ -228,7 +228,7 @@ namespace ge
 		transform.Position.y += m_Velocity.y * deltaSeconds;
 
 		// ---- Turning ----
-		if (hasInput)
+		if (hasInput && !(m_FaceWhileMoving && m_HasFaceTarget))
 		{
 			// Orient rotation to movement, at the rotation rate.
 			const float wantedYaw = DirectX::XMConvertToDegrees(std::atan2(inputY, inputX));
@@ -238,7 +238,7 @@ namespace ge
 		}
 		else if (m_HasFaceTarget)
 		{
-			// Standing: turn to watch the face target (RInterpTo).
+			// Standing (or facing up to somebody while he moves): turn to watch the face target (RInterpTo).
 			const float wantedYaw = YawTowards({ transform.Position.x, transform.Position.y }, m_FaceTarget, transform.Yaw);
 			const float delta = WrapDegrees(wantedYaw - transform.Yaw);
 			transform.Yaw = WrapDegrees(transform.Yaw + delta * std::clamp(deltaSeconds * kFaceTurnSpeed, 0.f, 1.f));
@@ -280,7 +280,11 @@ namespace ge
 		const float speed = std::sqrt(m_Velocity.x * m_Velocity.x + m_Velocity.y * m_Velocity.y);
 		const float run = std::clamp((speed - 250.f) / 350.f, 0.f, 1.f);
 		const float stride = figure::GetStrideLength(run);
-		m_RunPhase = std::fmod(m_RunPhase + DirectX::XM_2PI * speed * deltaSeconds / stride, DirectX::XM_2PI);
+		// Going backwards while he faces somebody: the same steps the other way round.
+		const float yaw = DirectX::XMConvertToRadians(owner->GetTransform().Yaw);
+		const bool backwards = m_FaceWhileMoving && m_Velocity.x * std::cos(yaw) + m_Velocity.y * std::sin(yaw) < -0.3f * speed;
+		const float turn = DirectX::XM_2PI * speed * deltaSeconds / stride;
+		m_RunPhase = std::fmod(m_RunPhase + (backwards ? DirectX::XM_2PI - std::fmod(turn, DirectX::XM_2PI) : turn), DirectX::XM_2PI);
 		if (renderer == nullptr || !figure::Has(*renderer))
 		{
 			return;

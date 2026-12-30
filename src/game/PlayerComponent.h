@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/BallComponent.h"
 #include "scene/Component.h"
 #include "scene/GameObject.h"
 
@@ -11,8 +12,6 @@
 
 namespace ge
 {
-	class BallComponent;
-
 	/**
 	 * The person playing, in first person: the engine version of the UE project's player character
 	 * with its UBallKickComponent and UScanLookComponent. The Game Manager spawns one when the game
@@ -25,6 +24,8 @@ namespace ge
 	 *   Q / E          glance left / right (the scan): only the view turns, the player does not
 	 *   Left mouse     hold to build power, release to kick. Looking level or down plays it along
 	 *                  the ground; looking up lifts it by that angle.
+	 *   Right mouse    while building power: no kick after all, a fake pass. His leg swings, the ball
+	 *                  stays; opponents who see it may take it for the pass (FakePassSettings)
 	 *
 	 * Walking into a loose ball knocks it on (dribbling in free play). The player cannot walk through the
 	 * bots: he is pushed out of them and loses the speed into them (ResolveBotCollisions). The object's
@@ -53,6 +54,8 @@ namespace ge
 		float GetPitch() const { return m_Pitch; }
 		/** The scan glance on top of the yaw, radians (left negative). */
 		float GetScanYaw() const;
+		/** Degrees he sees more across the screen than the camera shows by itself (RunBoosts::View and ScanView). */
+		float GetWiderView() const;
 		void SetView(float yawRadians, float pitchRadians);
 		DirectX::XMFLOAT3 GetVelocity() const { return m_Velocity; }
 
@@ -61,21 +64,27 @@ namespace ge
 
 		// ---- Kick (UBallKickComponent) ----
 		bool IsCharging() const { return m_Charging; }
+		/** Seconds since he started charging this kick (it goes on past full power); below 0: he is not. */
+		float GetChargingFor() const { return m_Charging ? m_ChargeHeld : -1.f; }
 		/** How far the power bar is filled, 0 to 1. */
 		float GetChargeFraction() const;
 		/** 1 at a tap, MaxPowerScale at full charge. */
 		float GetPowerScale() const;
+		/** How fast the ball leaves his foot at that power, cm/s. */
+		float GetKickSpeed(float powerScale) const { return KickSpeed * Boosts.Kick * std::max(powerScale, 0.f); }
 		/** The kick key is ignored until it has been let go (the click that closed a menu). */
 		void IgnoreKickUntilReleased();
 		/** Kicks the ball if it is in range. False if it is not. */
 		bool Kick(float powerScale);
+		/** Swings his leg for a kick at that power and leaves the ball where it is. False without a ball in range. */
+		bool FakeKick(float powerScale);
 		/** The ball if it is within KickRange, else null. */
 		BallComponent* FindBallInRange() const;
 		/** Where the next kick goes: the view's yaw (with the scan) and an elevation from the pitch. */
 		DirectX::XMFLOAT3 GetKickDirection() const;
 		/**
-		 * Steps the ball's own physics forward from a kick at that power: path points every 0.2 s and
-		 * where it stops. False when there is no ball in range (the HUD draws no marker then).
+		 * Steps the ball's own physics forward from a kick at that power (with PassBend): path points
+		 * every 0.2 s and where it stops. False when there is no ball in range (the HUD draws no marker then).
 		 */
 		bool PredictKick(float powerScale, std::vector<DirectX::XMFLOAT3>& outPath, DirectX::XMFLOAT3& outTarget) const;
 
@@ -86,6 +95,8 @@ namespace ge
 
 		/** Called after every kick with its power (1 = base). The Game Manager counts passes with it. */
 		std::function<void(float)> OnKicked;
+		/** Called after a fake kick with the velocity the ball would have had. The Game Manager tells the opponents. */
+		std::function<void(const DirectX::XMFLOAT3&)> OnFaked;
 
 		// ---- Dash ----
 		/** Set every frame by the Game Manager: only with the ball at his feet (a dash ends when he loses it). */
@@ -95,6 +106,22 @@ namespace ge
 		bool IsInvulnerable() const { return m_DashTimeLeft > 0.f && m_DashTimeLeft > DashTime - DashInvulnerableTime; }
 		/** Shakes the view for a moment (a tackle landing on him), strength 0..1. */
 		void Shake(float strength) { m_ShakeStrength = std::max(m_ShakeStrength, strength); m_ShakeTime = 0.f; }
+
+		// ---- Upgrades (football::RunUpgrades), set every frame by the Game Manager ----
+		/** What he has got better at in this run, on top of the settings below. */
+		struct RunBoosts
+		{
+			float Run = 1.f;					// x MaxWalkSpeed
+			float Kick = 1.f;					// x KickSpeed
+			float Charge = 1.f;					// x ChargeTime
+			float ScanSpeed = 1.f;				// x ScanSpeed
+			float ScanAngle = 0.f;				// degrees on top of ScanAngle
+			float View = 0.f;					// degrees across the screen on top of the camera's
+			float ScanView = 0.f;				// ... and more of them the further his head is turned (Q / E)
+		};
+		RunBoosts Boosts;
+		/** The curved pass: how a kick bends if he plays it now (none without that upgrade). */
+		BallComponent::Bend PassBend;
 
 		// ---- Settings (UE defaults) ----
 		GameObject::Id Ball = GameObject::kInvalidId;
@@ -120,9 +147,9 @@ namespace ge
 		float DribbleRestitution = 0.35f;		// how lively the ball leaves a player walking into it
 		bool KnocksBall = true;					// off while the Game Manager holds the ball at his feet
 
-		// Dash (Space, with the ball)
+		// Dash (Space, with the ball); set by the Game Manager, whose settings are the saved ones
 		float DashSpeedScale = 2.f;				// x the walk speed
-		float DashTime = 1.f;					// seconds at that speed
+		float DashTime = 1.f;					// seconds at that speed (0: no dash)
 		float DashInvulnerableTime = 0.2f;		// seconds at the start of a dash a tackle cannot win the ball (0: off)
 
 		// Look
@@ -148,16 +175,20 @@ namespace ge
 		/** Poses his figure, if he has one: steps from his speed, the kick. */
 		void Animate(float deltaSeconds);
 		BallComponent* GetBall() const;
+		/** Seconds to full power (ChargeTime, with his boost). */
+		float GetChargeTime() const { return std::max(ChargeTime * Boosts.Charge, 0.01f); }
 
 		DirectX::XMFLOAT3 m_Velocity = { 0.f, 0.f, 0.f };
 		float m_Yaw = 0.f;
 		float m_Pitch = 0.f;
 		float m_ScanYawDegrees = 0.f;
+		float m_WiderView = 0.f;				// degrees (RunBoosts::View, eased in)
 		float m_DashTimeLeft = 0.f;
 		float m_ShakeStrength = 0.f;
 		float m_ShakeTime = 0.f;
 
 		float m_Charge = 0.f;
+		float m_ChargeHeld = 0.f;				// s since the charge started
 		bool m_Charging = false;
 		// The body's animation
 		float m_RunPhase = 0.f;

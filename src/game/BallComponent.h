@@ -44,14 +44,23 @@ namespace ge
 		/** Play mode only: moves the ball and turns it as it rolls. */
 		void Update(float deltaSeconds) override;
 
+		/** Side spin (an engine addition): the ball turns by Angle in all, evenly over the next Length of its way. */
+		struct Bend
+		{
+			float Angle = 0.f;		// radians, to the right (as yaw grows)
+			float Length = 0.f;		// cm
+		};
+
 		// ---- Play mode (UGrassRollingResistanceComponent's API) ----
 
-		/** Ground pass: flat along the grass at that velocity (its z is dropped). */
+		/** Ground pass: flat along the grass at that velocity (its z is dropped), straight on. */
 		void LaunchAlongGround(const DirectX::XMFLOAT3& velocity);
 		/** Any other kick: a chip or a shot, with this velocity. */
 		void Launch(const DirectX::XMFLOAT3& velocity);
+		/** Side spin for the ball just launched (the player's curved pass). */
+		void SetBend(const Bend& bend) { m_Bend = bend; }
 		/** No more movement (a bot or the player has it). */
-		void Stop() { Velocity = { 0.f, 0.f, 0.f }; }
+		void Stop() { Velocity = { 0.f, 0.f, 0.f }; m_Bend = Bend(); }
 
 		/** Puts the ball's centre at a point instantly, without the jump showing as spin. */
 		void TeleportTo(const DirectX::XMFLOAT3& center);
@@ -74,9 +83,10 @@ namespace ge
 
 		/**
 		 * One step of flight, bounce and roll for a ball at position with velocity, using this ball's
-		 * settings. Update runs it on the ball; the kick prediction runs it on a copy.
+		 * settings, and of its side spin, if it has any. Update runs it on the ball; the kick
+		 * prediction runs it on a copy.
 		 */
-		void SimulateStep(DirectX::XMFLOAT3& position, DirectX::XMFLOAT3& velocity, float deltaSeconds) const;
+		void SimulateStep(DirectX::XMFLOAT3& position, DirectX::XMFLOAT3& velocity, float deltaSeconds, Bend* bend = nullptr) const;
 
 		// ---- Settings ----
 		float Radius = 11.f;							// cm; a size 5 match ball is 68-70 cm round
@@ -99,6 +109,7 @@ namespace ge
 		/** Turns the ball by how far its centre moved along the ground (rolling without slipping). */
 		void RollBy(const DirectX::XMFLOAT3& from, const DirectX::XMFLOAT3& to);
 
+		Bend m_Bend;
 		DirectX::XMFLOAT3 m_LastPosition = { 0.f, 0.f, 0.f };
 		bool m_HasLastPosition = false;
 	};

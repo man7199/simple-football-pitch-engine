@@ -16,23 +16,27 @@ namespace ge
 namespace ge::football
 {
 	/**
-	 * ENDLESS AI director (AI Manager > Endless AI director): every LevelsPerBatch levels (a level: the
-	 * player gets the ball, one decision, its outcome) it reads how the player played them and makes
-	 * the opponents a little harder where he is weakest. Only ever harder; a batch moves at most
-	 * MaxChanges knobs by at most MaxStepsPerChange steps each, never past a knob's limit.
+	 * AI director (AI Manager > AI director): every LevelsPerBatch rounds (the player gets the ball, one
+	 * decision, its outcome: a level of ENDLESS, a pass of a level elsewhere) it reads how the player played
+	 * them and makes the opponents a little harder where he is weakest. Only ever harder; a batch moves at
+	 * most MaxChanges knobs by at most MaxStepsPerChange steps each, never past a knob's limit. In ENDLESS
+	 * from the start; in START GAME and FREE PLAY from FromLevel on.
 	 *
 	 * Who decides: a local language model (UseLlm, a GGUF file at ModelPath, run by llama.cpp on
 	 * Threads CPU threads in the background), told what the knobs do and when each fits; or, with
 	 * no model, the model failing or slower than TimeoutSeconds, the built-in rules (the same
-	 * table). Until the answer is in, nothing changes; it is applied when the next level starts,
+	 * table). Until the answer is in, nothing changes; it is applied when the next round starts,
 	 * and the record is cleared then (the next batch is recorded from there).
 	 *
-	 * The changes are for this run only: a new ENDLESS run, or leaving it, puts every knob back.
+	 * The changes are for this run only: a new run, or leaving it, puts every knob back.
 	 */
 	struct EndlessDirectorSettings
 	{
 		bool Enabled = true;
-		int LevelsPerBatch = 10;
+		bool InStartGame = true;
+		bool InFreePlay = true;
+		int FromLevel = 5;				// START GAME and FREE PLAY: 1 .. 5
+		int LevelsPerBatch = 10;		// rounds
 		int MaxChanges = 3;				// knobs per batch
 		int MaxStepsPerChange = 2;		// steps per knob per batch (a knob's step: kKnobs)
 		bool UseLlm = true;
@@ -42,7 +46,10 @@ namespace ge::football
 		int MaxTokens = 200;
 	};
 
-	/** One level of ENDLESS, as the player played it. */
+	/**
+	 * One round, as the player played it. Behind, left and right are measured from the way the run goes; outside
+	 * ENDLESS from the way he faced when the ball came (behind) and the way his team attacks (left, right, back).
+	 */
 	struct RoundRecord
 	{
 		uint8_t Outcome = 0;			// the DrillMessage it ended with
@@ -53,12 +60,12 @@ namespace ge::football
 		bool HasReceiver = false;		// the kick went towards a team-mate (within 25 degrees)
 		float PassDistance = 0.f;		// cm to him
 		float ScanCoverage = 0.f;		// 0..1 of the full circle his view swept while he had the ball
-		bool LookedBehind = false;		// his view went more than 120 degrees off the run's direction
+		bool LookedBehind = false;		// his view went more than 120 degrees off forward
 		float LookAtReceiver = 0.f;		// 0..1 of the decision his view was within 15 degrees of the receiver
 		bool ReceiverMarkerAway = false;	// the receiver's marker was not looking at him at the kick
 		bool ReceiverCrossing = false;	// the receiver was on a crossing run
-		int Side = 0;					// -1 left, 1 right of the run's direction (0: straight)
-		bool Backward = false;			// played behind him (against the run)
+		int Side = 0;					// -1 left, 1 right (0: straight)
+		bool Backward = false;			// played back
 	};
 
 	/** The batch in numbers (rates 0..1 of rounds, or of passes to a team-mate). */
@@ -140,22 +147,22 @@ namespace ge::football
 		{
 			Recording,		// filling the batch
 			Waiting,		// the model is thinking (nothing changes meanwhile)
-			Staged			// decided: applied when the next level starts
+			Staged			// decided: applied when the next round starts
 		};
 
-		/** A new run (or leaving ENDLESS): every knob back to its value before this run, the record cleared. */
+		/** A new run (or leaving one): every knob back to its value before this run, the record cleared. */
 		void Reset(AiManagerComponent* ai, GameManagerComponent& game);
 
-		/** A level is over: recorded; at a full batch (and none waiting) the decision is asked for. */
+		/** A round is over: recorded; at a full batch (and none waiting) the decision is asked for. */
 		void AddRound(const RoundRecord& round, AiManagerComponent& ai, GameManagerComponent& game);
 
 		/** Every frame: collects the model's answer (or gives up on it after TimeoutSeconds). */
 		void Update(AiManagerComponent& ai, GameManagerComponent& game);
 
-		/** A level starts: a staged decision is applied now, and the record cleared. */
+		/** A round starts: a staged decision is applied now, and the record cleared. */
 		void OnLevelStart(AiManagerComponent& ai, GameManagerComponent& game);
 
-		/** Asks now with what is recorded (the inspector's button; at least one level). */
+		/** Asks now with what is recorded (the inspector's button; at least one round). */
 		void DecideNow(AiManagerComponent& ai, GameManagerComponent& game);
 
 		// The inspector

@@ -78,7 +78,16 @@
     <ClCompile Include="src\game\LlmDirector.cpp">
       <Filter>src\game</Filter>
     </ClCompile>
+    <ClCompile Include="src\game\Formation.cpp">
+      <Filter>src\game</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\LeagueData.cpp">
+      <Filter>src\game</Filter>
+    </ClCompile>
     <ClCompile Include="src\game\TeamRules.cpp">
+      <Filter>src\game</Filter>
+    </ClCompile>
+    <ClCompile Include="src\game\Upgrades.cpp">
       <Filter>src\game</Filter>
     </ClCompile>
     <ClCompile Include="src\ui\GameHud.cpp">
@@ -140,7 +149,16 @@
     <ClInclude Include="src\game\LlmDirector.h">
       <Filter>src\game</Filter>
     </ClInclude>
+    <ClInclude Include="src\game\Formation.h">
+      <Filter>src\game</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\LeagueData.h">
+      <Filter>src\game</Filter>
+    </ClInclude>
     <ClInclude Include="src\game\TeamRules.h">
+      <Filter>src\game</Filter>
+    </ClInclude>
+    <ClInclude Include="src\game\Upgrades.h">
       <Filter>src\game</Filter>
     </ClInclude>
     <ClInclude Include="src\ui\GameHud.h">

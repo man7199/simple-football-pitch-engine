@@ -2,8 +2,10 @@
 
 #include "game/SoundEvents.h"
 #include "game/DeadZoneComponent.h"
+#include "game/Formation.h"
 #include "game/GameManager.h"
 #include "game/PlayerComponent.h"
+#include "game/Upgrades.h"
 #include "render/Camera.h"
 
 #include "imgui.h"
@@ -101,7 +103,8 @@ namespace ge
 			Scan,
 			Restart,
 			Menu,
-			Dash
+			Dash,
+			Upgrade
 		};
 
 		struct DiagramKey
@@ -120,13 +123,15 @@ namespace ge
 			case KeyUse::Restart: return Linear(0.95f, 0.75f, 0.2f, 0.95f);
 			case KeyUse::Menu: return Linear(0.9f, 0.35f, 0.3f, 0.95f);
 			case KeyUse::Dash: return Linear(0.75f, 0.45f, 0.95f, 0.95f);
+			case KeyUse::Upgrade: return Linear(0.2f, 0.85f, 0.65f, 0.95f);
 			default: return Linear(1.f, 1.f, 1.f, 0.07f);
 			}
 		}
 
 		const ImU32 kKickColor = Linear(0.95f, 0.5f, 0.2f, 0.95f);
+		const ImU32 kFakeColor = Linear(0.95f, 0.45f, 0.75f, 0.95f);
 
-		const DiagramKey kKeyRow0[] = { { "Esc", 1.f, KeyUse::Menu }, { "1", 1.f, KeyUse::None }, { "2", 1.f, KeyUse::None }, { "3", 1.f, KeyUse::None }, { "4", 1.f, KeyUse::None }, { "5", 1.f, KeyUse::None }, { "6", 1.f, KeyUse::None }, { "7", 1.f, KeyUse::None } };
+		const DiagramKey kKeyRow0[] = { { "Esc", 1.f, KeyUse::Menu }, { "1", 1.f, KeyUse::Upgrade }, { "2", 1.f, KeyUse::Upgrade }, { "3", 1.f, KeyUse::Upgrade }, { "4", 1.f, KeyUse::None }, { "5", 1.f, KeyUse::None }, { "6", 1.f, KeyUse::None }, { "7", 1.f, KeyUse::None } };
 		const DiagramKey kKeyRow1[] = { { "Tab", 1.5f, KeyUse::None }, { "Q", 1.f, KeyUse::Scan }, { "W", 1.f, KeyUse::Move }, { "E", 1.f, KeyUse::Scan }, { "R", 1.f, KeyUse::Restart }, { "T", 1.f, KeyUse::None }, { "Y", 1.f, KeyUse::None }, { "U", 1.f, KeyUse::None } };
 		const DiagramKey kKeyRow2[] = { { "Caps", 1.8f, KeyUse::None }, { "A", 1.f, KeyUse::Move }, { "S", 1.f, KeyUse::Move }, { "D", 1.f, KeyUse::Move }, { "F", 1.f, KeyUse::None }, { "G", 1.f, KeyUse::None }, { "H", 1.f, KeyUse::None }, { "J", 1.f, KeyUse::None } };
 		const DiagramKey kKeyRow3[] = { { "Shift", 2.3f, KeyUse::None }, { "Z", 1.f, KeyUse::None }, { "X", 1.f, KeyUse::None }, { "C", 1.f, KeyUse::None }, { "V", 1.f, KeyUse::None }, { "B", 1.f, KeyUse::None }, { "N", 1.f, KeyUse::None } };
@@ -137,6 +142,29 @@ namespace ge
 			const DiagramKey* Keys;
 			int Count;
 		};
+
+		// ---- Upgrades: what a card is about, and its colour (the keys' above, where there is one) ----
+		constexpr double kCardDelay = 0.4;	// s: a click or key from the game before must not pick a card
+
+		struct CardLook
+		{
+			const char* Name;
+			float Color[3];
+		};
+
+		const CardLook& GetCardLook(football::UpgradeGroup group)
+		{
+			static const CardLook kLooks[] = {
+				{ "Kick", { 0.95f, 0.5f, 0.2f } },
+				{ "Running", { 0.25f, 0.8f, 0.35f } },
+				{ "Dash", { 0.75f, 0.45f, 0.95f } },
+				{ "Looking", { 0.2f, 0.7f, 0.95f } },
+				{ "Team-mates", { 0.2f, 0.42f, 1.f } },
+				{ "Opponents", { 0.95f, 0.22f, 0.18f } },
+				{ "Time", { 0.95f, 0.75f, 0.2f } },
+			};
+			return kLooks[std::clamp((int)group, 0, (int)std::size(kLooks) - 1)];
+		}
 	}
 
 	// ---------------------------------------------------------------------------------------------
@@ -146,12 +174,14 @@ namespace ge
 	void GameHud::Reset(bool startInMenu)
 	{
 		m_Screen = startInMenu ? Screen::MainMenu : Screen::Playing;
+		m_ScreenOpened = 0.0;
 		m_ExitRequested = false;
 	}
 
 	void GameHud::SetScreen(Screen screen, GameManagerComponent& manager)
 	{
 		m_Screen = screen;
+		m_ScreenOpened = ImGui::GetTime();
 		if (screen == Screen::Playing)
 		{
 			// The click that closed the menu must not turn into a kick.
@@ -174,6 +204,12 @@ namespace ge
 		m_Width = std::max(viewport->Size.x, 1.f);
 		m_Height = std::max(viewport->Size.y, 1.f);
 		m_UiScale = std::max(m_Height / 1080.f, 0.5f);
+
+		// An upgrade to choose: the cards come up by themselves (and the game waits, as in any menu).
+		if (m_Screen == Screen::Playing && manager.IsReady() && !manager.GetRunUpgrades().GetCards().empty())
+		{
+			SetScreen(Screen::ChooseUpgrade, manager);
+		}
 
 		// The cursor is only there while a menu is open; clicks on an editor panel are the panel's.
 		m_MouseValid = m_Screen != Screen::Playing && ImGui::IsMousePosValid() && !io.WantCaptureMouse;
@@ -210,6 +246,19 @@ namespace ge
 			}
 			break;
 
+		case Screen::ChooseUpgrade:
+		{
+			DrillHudState behind = state;
+			behind.ResultMessageTimeLeft = 0.f;	// "Pass completed!" stands still with the game, right where the title goes
+			DrawGameplay(nullptr, behind);
+			DrawChooseUpgrade(manager, keysAllowed);
+			if (menuKeyPressed && m_Screen == Screen::ChooseUpgrade)
+			{
+				SetScreen(Screen::ConfirmExit, manager);	// KEEP PLAYING brings the cards back
+			}
+			break;
+		}
+
 		case Screen::MainMenu:
 			DrawMainMenu(manager);
 			break;
@@ -217,6 +266,14 @@ namespace ge
 		case Screen::HowToPlay:
 			DrawHowToPlay(manager);
 			if (menuKeyPressed && m_Screen == Screen::HowToPlay)
+			{
+				SetScreen(Screen::MainMenu, manager);
+			}
+			break;
+
+		case Screen::ChoosePosition:
+			DrawChoosePosition(manager);
+			if (menuKeyPressed && m_Screen == Screen::ChoosePosition)
 			{
 				SetScreen(Screen::MainMenu, manager);
 			}
@@ -262,8 +319,7 @@ namespace ge
 
 		if (DrawButton("START GAME", centerX, y, buttonWidth, buttonHeight, canStart))
 		{
-			manager.StartFromMenu();
-			SetScreen(Screen::Playing, manager);
+			StartOrChoosePosition(manager, false);
 			return;
 		}
 		y += buttonHeight + buttonGap;
@@ -280,8 +336,7 @@ namespace ge
 
 		if (DrawButton("FREE PLAY", centerX, y, buttonWidth, buttonHeight, canStart))
 		{
-			manager.StartFreePlay();
-			SetScreen(Screen::Playing, manager);
+			StartOrChoosePosition(manager, true);
 			return;
 		}
 		y += buttonHeight + buttonGap;
@@ -311,6 +366,108 @@ namespace ge
 			const std::string problem = manager.GetSetupProblem();
 			DrawCenteredText(problem.empty() ? std::string("The Game Manager could not start.") : problem, Linear(1.f, 0.5f, 0.4f, 1.f),
 				centerX, y + buttonHeight + 24.f * m_UiScale, MediumFont(TextSize()));
+		}
+	}
+
+	void GameHud::StartOrChoosePosition(GameManagerComponent& manager, bool freePlay)
+	{
+		if (manager.UseFormation)
+		{
+			m_PositionForFreePlay = freePlay;
+			SetScreen(Screen::ChoosePosition, manager);
+			return;
+		}
+		if (freePlay)
+		{
+			manager.StartFreePlay();
+		}
+		else
+		{
+			manager.StartFromMenu();
+		}
+		SetScreen(Screen::Playing, manager);
+	}
+
+	void GameHud::DrawChoosePosition(GameManagerComponent& manager)
+	{
+		const float centerX = m_Width * 0.5f;
+		DrawRect(Linear(0.f, 0.02f, 0.f, 0.72f), 0.f, 0.f, m_Width, m_Height);
+
+		float y = 36.f * m_UiScale;
+		y += DrawCenteredText("Choose your position", kWhite, centerX, y, LargeFont(TextSize(1.6f))) + 6.f * m_UiScale;
+		y += DrawCenteredText(m_PositionForFreePlay ? "FREE PLAY" : "START GAME", kDimTextColor, centerX, y, MediumFont(TextSize())) + 18.f * m_UiScale;
+
+		const float buttonHeight = 50.f * m_UiScale * kTextScale;
+		const float buttonY = m_Height - buttonHeight - 24.f * m_UiScale;
+		const float nameSize = MediumFont(TextSize(1.2f));
+		const float nameY = buttonY - nameSize - 20.f * m_UiScale;
+
+		// The pitch from above, attacking upwards.
+		const float pitchHeight = std::max(nameY - 16.f * m_UiScale - y, 100.f);
+		const float pitchWidth = pitchHeight * 0.72f;
+		const float left = centerX - pitchWidth * 0.5f;
+		const float bottom = y + pitchHeight;
+		const float middle = y + pitchHeight * 0.5f;
+		const float thick = std::max(1.f, 2.f * m_UiScale);
+		const ImU32 lineColor = Linear(1.f, 1.f, 1.f, 0.35f);
+		const ImVec2 origin(m_Left, m_Top);
+		DrawRect(Linear(0.02f, 0.12f, 0.03f, 0.9f), left, y, pitchWidth, pitchHeight);
+		DrawOutline(left, y, pitchWidth, pitchHeight, thick, lineColor);
+		DrawRect(lineColor, left, middle - thick * 0.5f, pitchWidth, thick);
+		m_Draw->AddCircle(ImVec2(origin.x + centerX, origin.y + middle), pitchHeight * 0.087f, lineColor, 48, thick);
+		const float boxWidth = pitchWidth * 0.59f;
+		const float boxHeight = pitchHeight * 0.157f;
+		DrawOutline(centerX - boxWidth * 0.5f, y, boxWidth, boxHeight, thick, lineColor);
+		DrawOutline(centerX - boxWidth * 0.5f, bottom - boxHeight, boxWidth, boxHeight, thick, lineColor);
+
+		const float radius = std::min(30.f * m_UiScale * kTextScale, pitchWidth * 0.075f);
+		const float labelSize = std::min(MediumFont(TextSize(0.95f)), radius * 0.85f);
+		auto drawPlace = [&](const char* label, float x, float placeY, ImU32 fill, ImU32 edge, ImU32 text)
+		{
+			const ImVec2 at(origin.x + x, origin.y + placeY);
+			m_Draw->AddCircleFilled(at, radius, fill, 32);
+			m_Draw->AddCircle(at, radius, edge, 32, thick);
+			DrawLabel(label, text, x - MeasureWidth(label, labelSize) * 0.5f, placeY - labelSize * 0.5f, labelSize);
+		};
+		// The goalkeeper is there, but cannot be picked.
+		drawPlace("GK", centerX, bottom - radius * 1.4f, Linear(0.f, 0.f, 0.f, 0.4f), Linear(1.f, 1.f, 1.f, 0.25f), Linear(1.f, 1.f, 1.f, 0.35f));
+
+		int hovered = -1;
+		int clicked = -1;
+		for (int i = 0; i < football::kFormationPlaces; ++i)
+		{
+			const football::FormationPlace& place = football::GetFormationPlace(i);
+			// The team stands closer together than the pitch is long: spread over it here.
+			const float x = centerX + place.At.y / 2300.f * pitchWidth * 0.38f;
+			const float placeY = middle - place.At.x / 2250.f * pitchHeight * 0.28f;
+			const bool over = m_MouseValid && std::hypot(m_MouseX - x, m_MouseY - placeY) <= radius;
+			const bool current = i == manager.PlayerPlace;
+			hovered = over ? i : hovered;
+			clicked = over && m_MouseClicked ? i : clicked;
+			drawPlace(place.Short, x, placeY, over ? Linear(0.15f, 0.55f, 0.25f, 0.95f) : Linear(0.02f, 0.06f, 0.03f, 0.9f),
+				over || current ? kWhite : Linear(1.f, 1.f, 1.f, 0.45f), over || current ? kWhite : Linear(1.f, 1.f, 1.f, 0.75f));
+		}
+		const int shown = hovered >= 0 ? hovered : manager.PlayerPlace;
+		DrawCenteredText(football::GetFormationPlace(shown).Name, hovered >= 0 ? kWhite : kDimTextColor, centerX, nameY, nameSize);
+
+		if (DrawButton("BACK", centerX, buttonY, 220.f * m_UiScale * kTextScale, buttonHeight))
+		{
+			SetScreen(Screen::MainMenu, manager);
+			return;
+		}
+		if (clicked >= 0)
+		{
+			SoundEvents::Post(SoundEvent::UiClick, { 0.f, 0.f, 0.f }, 1.f);
+			manager.PlayerPlace = clicked;
+			if (m_PositionForFreePlay)
+			{
+				manager.StartFreePlay();
+			}
+			else
+			{
+				manager.StartFromMenu();
+			}
+			SetScreen(Screen::Playing, manager);
 		}
 	}
 
@@ -344,6 +501,113 @@ namespace ge
 		}
 		if (DrawButton("KEEP PLAYING", centerX + offset, buttonY, buttonWidth, buttonHeight))
 		{
+			SetScreen(Screen::Playing, manager);
+		}
+	}
+
+	void GameHud::DrawChooseUpgrade(GameManagerComponent& manager, bool keysAllowed)
+	{
+		using namespace football;
+		RunUpgrades& run = manager.GetRunUpgrades();
+		const UpgradeSettings& settings = manager.Upgrades;
+		const std::vector<Upgrade> cards = run.GetCards();	// a copy: taking one clears them
+		if (cards.empty())
+		{
+			SetScreen(Screen::Playing, manager);
+			return;
+		}
+		const double open = ImGui::GetTime() - m_ScreenOpened;
+		const bool ready = open > kCardDelay;
+		const float centerX = m_Width * 0.5f;
+		DrawRect(Linear(0.f, 0.02f, 0.f, 0.72f * std::clamp((float)open / 0.2f, 0.f, 1.f)), 0.f, 0.f, m_Width, m_Height);
+
+		// The cards side by side in the middle, smaller if the window is narrow.
+		const float count = (float)cards.size();
+		const float scale = m_UiScale * std::min(1.f, m_Width * 0.94f / ((count * 360.f + (count - 1.f) * 36.f) * m_UiScale));
+		const float cardWidth = 360.f * scale;
+		const float cardHeight = 420.f * scale;
+		const float cardGap = 36.f * scale;
+		const float cardTop = m_Height * 0.5f - cardHeight * 0.45f;
+		const float edge = 26.f * scale;
+
+		const float titleSize = LargeFont(TextSize(1.6f));
+		const float noteSize = MediumFont(TextSize());
+		const float noteY = cardTop - 34.f * m_UiScale - noteSize;
+		DrawCenteredText("For the rest of this run.", kDimTextColor, centerX, noteY, noteSize);
+		DrawCenteredText("Choose an upgrade", kWhite, centerX, noteY - 10.f * m_UiScale - titleSize, titleSize);
+
+		int picked = -1;
+		for (int i = 0; i < (int)cards.size(); ++i)
+		{
+			const Upgrade upgrade = cards[(size_t)i];
+			const UpgradeInfo& info = GetUpgradeInfo(upgrade);
+			const UpgradeSettings::Item& item = settings.Get(upgrade);
+			const CardLook& look = GetCardLook(info.Group);
+			const ImU32 color = Linear(look.Color[0], look.Color[1], look.Color[2], 1.f);
+			const int level = run.GetLevel(upgrade);
+			const float x = centerX - 0.5f * (count * cardWidth + (count - 1.f) * cardGap) + (float)i * (cardWidth + cardGap);
+			const bool hovered = ready && m_MouseValid && m_MouseX >= x && m_MouseX <= x + cardWidth && m_MouseY >= cardTop && m_MouseY <= cardTop + cardHeight;
+
+			DrawRect(hovered ? Linear(0.05f, 0.12f, 0.07f, 0.98f) : Linear(0.015f, 0.04f, 0.022f, 0.96f), x, cardTop, cardWidth, cardHeight);
+			DrawRect(color, x, cardTop, cardWidth, 8.f * scale);
+			DrawOutline(x, cardTop, cardWidth, cardHeight, std::max(1.f, 2.f * m_UiScale), hovered ? kWhite : Linear(1.f, 1.f, 1.f, 0.3f));
+
+			// Its key, and what it is about.
+			const float key = 38.f * scale;
+			const float keyY = cardTop + 32.f * scale;
+			const float keySize = 24.f * scale;
+			const std::string number = std::to_string(i + 1);
+			DrawOutline(x + edge, keyY, key, key, std::max(1.f, 2.f * scale), Linear(1.f, 1.f, 1.f, hovered ? 0.9f : 0.5f));
+			DrawLabel(number, kWhite, x + edge + (key - MeasureWidth(number, keySize)) * 0.5f, keyY + (key - keySize) * 0.5f, keySize);
+			DrawLabel(look.Name, color, x + edge + key + 14.f * scale, keyY + (key - keySize) * 0.5f, keySize);
+
+			// What it gives.
+			DrawLabel(info.Name, kWhite, x + edge, cardTop + 98.f * scale, 33.f * scale);
+			DrawLabel(DescribeAmount(upgrade, item.Step), color, x + edge, cardTop + 144.f * scale, 64.f * scale);
+			DrawWrappedText(info.Text, kTextColor, x + edge, cardTop + 226.f * scale, cardWidth - 2.f * edge, 23.f * scale);
+
+			// How often he has it already, and what it adds up to.
+			const float pip = 16.f * scale;
+			const float pipY = cardTop + cardHeight - 82.f * scale;
+			if (item.Most <= 12)
+			{
+				for (int step = 0; step < item.Most; ++step)
+				{
+					const float pipX = x + edge + (float)step * (pip + 7.f * scale);
+					if (step < level)
+					{
+						DrawRect(color, pipX, pipY, pip, pip);
+					}
+					else
+					{
+						DrawOutline(pipX, pipY, pip, pip, std::max(1.f, 2.f * scale), step == level ? color : Linear(1.f, 1.f, 1.f, 0.25f));
+					}
+				}
+			}
+			const std::string sum = level > 0
+				? "You have " + DescribeAmount(upgrade, run.GetAmount(upgrade, settings)) + ", then " + DescribeAmount(upgrade, run.GetAmount(upgrade, settings) + item.Step)
+				: std::string("New");
+			DrawLabel(sum, kDimTextColor, x + edge, pipY + pip + 14.f * scale, 20.f * scale);
+
+			const bool keyed = ready && keysAllowed && i < 9
+				&& (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + i), false) || ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_Keypad1 + i), false));
+			if ((hovered && m_MouseClicked) || keyed)
+			{
+				picked = i;
+			}
+		}
+
+		std::string keys = "Press 1";
+		for (int i = 1; i < (int)cards.size(); ++i)
+		{
+			keys += (i + 1 < (int)cards.size() ? ", " : " or ") + std::to_string(i + 1);
+		}
+		DrawCenteredText(keys + ", or click a card.", kDimTextColor, centerX, cardTop + cardHeight + 30.f * m_UiScale, noteSize);
+
+		if (picked >= 0)
+		{
+			SoundEvents::Post(SoundEvent::UiClick, { 0.f, 0.f, 0.f }, 1.f);
+			run.Take(picked);
 			SetScreen(Screen::Playing, manager);
 		}
 	}
@@ -393,9 +657,10 @@ namespace ge
 		const float halfWidth = width * 0.5f;
 		const ImU32 outline = Linear(1.f, 1.f, 1.f, 0.8f);
 
-		// Body, then the two buttons on top of it. The left one is the kick.
+		// Body, then the two buttons on top of it. The left one is the kick, the right one the fake.
 		DrawRect(Linear(1.f, 1.f, 1.f, 0.07f), left, top, width, height);
 		DrawRect(kKickColor, left, top, halfWidth, buttonHeight);
+		DrawRect(kFakeColor, left + halfWidth, top, halfWidth, buttonHeight);
 		DrawOutline(left, top, width, height, edge, outline);
 		DrawOutline(left, top, halfWidth, buttonHeight, edge, outline);
 		DrawOutline(left + halfWidth, top, halfWidth, buttonHeight, edge, outline);
@@ -434,9 +699,11 @@ namespace ge
 		const LegendLine legend[] = {
 			{ GetKeyUseColor(KeyUse::Move), "W A S D", "Move. The ball stays at your feet while you have it." },
 			{ GetKeyUseColor(KeyUse::Scan), "Q / E", "Hold to glance left or right. A pass goes where you are looking." },
-			{ GetKeyUseColor(KeyUse::Dash), "Space", "Dash with the ball: a second at double speed, the ball stays at your feet." },
+			{ GetKeyUseColor(KeyUse::Dash), "Space", "Dash with the ball: a burst of speed, the ball stays at your feet." },
 			{ kKickColor, "Left mouse", "Hold to build power (half a second doubles it), release to pass." },
+			{ kFakeColor, "Right mouse", "While holding the left: cancel with a fake pass. Opponents who see it may go for it." },
 			{ Linear(1.f, 1.f, 1.f, 0.6f), "Mouse", "Aim. Look level for a ground pass, look up to lift it. The ring is where it stops." },
+			{ GetKeyUseColor(KeyUse::Upgrade), "1 / 2 / 3", "Pick an upgrade: every few passes from level 5 on, one of three (or click it)." },
 			{ GetKeyUseColor(KeyUse::Restart), "R", "Try again when you are out of lives." },
 			{ GetKeyUseColor(KeyUse::Menu), "Esc", "Back to the main menu." },
 		};
@@ -702,7 +969,13 @@ namespace ge
 		}
 		const float size = MediumFont(TextSize());
 		DrawLabel(line, kCornerTextColor, x, y, size);
-		DrawLabel("Hold left click to pass   |   Q / E to scan", kCornerDimTextColor, x, y + size + 4.f * m_UiScale, SmallFont(TextSize()));
+		const float hintSize = SmallFont(TextSize());
+		DrawLabel("Hold left click to pass (right click: fake)   |   Q / E to scan", kCornerDimTextColor, x, y + size + 4.f * m_UiScale, hintSize);
+		if (state.UpgradeIn > 0)
+		{
+			const std::string next = state.UpgradeIn == 1 ? "Next upgrade: 1 more pass" : "Next upgrade: " + std::to_string(state.UpgradeIn) + " more passes";
+			DrawLabel(next, kCornerDimTextColor, x, y + size + hintSize + 8.f * m_UiScale, hintSize);
+		}
 	}
 
 	void GameHud::DrawZoneGap(const DrillHudState& state)
@@ -848,6 +1121,12 @@ namespace ge
 	{
 		DrawLabel(text, color, rightX - MeasureWidth(text, pixelSize), y, pixelSize);
 		return pixelSize;
+	}
+
+	void GameHud::DrawWrappedText(const std::string& text, unsigned color, float x, float y, float width, float pixelSize)
+	{
+		ImFont* font = m_Font != nullptr ? m_Font : ImGui::GetFont();
+		m_Draw->AddText(font, std::round(pixelSize), ImVec2(std::round(m_Left + x), std::round(m_Top + y)), color, text.c_str(), nullptr, width);
 	}
 
 	bool GameHud::Project(const XMFLOAT3& world, float& outX, float& outY) const

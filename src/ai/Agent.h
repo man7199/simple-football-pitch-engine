@@ -4,6 +4,7 @@
 #include "ai/Blackboard.h"
 #include "ai/Perception.h"
 
+#include <DirectXMath.h>
 #include <cstdint>
 #include <random>
 #include <string>
@@ -11,6 +12,26 @@
 
 namespace ge::ai
 {
+	/**
+	 * An order from the AI debugger, to test the others with: stand still, or run one way. Only the legs
+	 * obey (the game does it): the senses, the tree and the team rules go on as always. It lasts until it is
+	 * taken back, through new layouts too.
+	 */
+	struct DebugOrder
+	{
+		enum class Kind : uint8_t
+		{
+			None,
+			Stop,
+			Run
+		};
+		Kind What = Kind::None;
+		DirectX::XMFLOAT2 Direction = { 1.f, 0.f };	// Run: unit, on the pitch
+		float Speed = 300.f;							// Run: cm/s
+
+		bool IsSet() const { return What != Kind::None; }
+	};
+
 	/**
 	 * One thinking thing: a behaviour tree (shared with others of its kind) plus everything that is its
 	 * own: which nodes are running, its blackboard, its senses and memory, and its own random numbers.
@@ -45,6 +66,7 @@ namespace ge::ai
 		std::mt19937 Random;
 		std::string DebugName;		// shown by the AI debugger
 		std::string DebugNote;		// the game's line for the AI debugger: what it is doing as one of its team
+		DebugOrder Order;			// the AI debugger's: stop, or run one way (kept by SetTree and Reset)
 
 	private:
 		const BehaviorTree* m_Tree = nullptr;
@@ -63,5 +85,7 @@ namespace ge::ai
 	public:
 		virtual ~AgentOwner() = default;
 		virtual const Agent* GetAiAgent() const = 0;
+		/** To give it an order (DebugOrder). */
+		virtual Agent* GetAiAgent() = 0;
 	};
 }

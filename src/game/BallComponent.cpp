@@ -117,6 +117,7 @@ namespace ge
 	void BallComponent::LaunchAlongGround(const XMFLOAT3& velocity)
 	{
 		Velocity = { velocity.x, velocity.y, 0.f };
+		m_Bend = Bend();
 		if (GameObject* owner = GetOwner())
 		{
 			owner->GetTransform().Position.z = GetRestHeight();	// on the grass, not a hair above it
@@ -126,6 +127,7 @@ namespace ge
 	void BallComponent::Launch(const XMFLOAT3& velocity)
 	{
 		Velocity = velocity;
+		m_Bend = Bend();
 	}
 
 	void BallComponent::TeleportTo(const XMFLOAT3& center)
@@ -141,11 +143,24 @@ namespace ge
 	void BallComponent::OnBeginPlay()
 	{
 		Velocity = { 0.f, 0.f, 0.f };
+		m_Bend = Bend();
 		m_HasLastPosition = false;
 	}
 
-	void BallComponent::SimulateStep(XMFLOAT3& position, XMFLOAT3& velocity, float dt) const
+	void BallComponent::SimulateStep(XMFLOAT3& position, XMFLOAT3& velocity, float dt, Bend* bend) const
 	{
+		if (bend != nullptr && bend->Length > 0.f && bend->Angle != 0.f)
+		{
+			// Side spin: the same turn for every cm of its way, in the air as on the grass.
+			const float way = std::min(std::hypot(velocity.x, velocity.y) * dt, bend->Length);
+			const float turn = bend->Angle * way / bend->Length;
+			const float cosine = std::cos(turn);
+			const float sine = std::sin(turn);
+			velocity = { velocity.x * cosine - velocity.y * sine, velocity.x * sine + velocity.y * cosine, velocity.z };
+			bend->Angle -= turn;
+			bend->Length -= way;
+		}
+
 		const float restHeight = GetRestHeight();
 		const bool onGround = position.z <= restHeight + 0.01f && velocity.z <= 0.f;
 
@@ -238,7 +253,7 @@ namespace ge
 		{
 			const XMFLOAT3 before = position;
 			const float verticalBefore = Velocity.z;
-			SimulateStep(position, Velocity, dt);
+			SimulateStep(position, Velocity, dt, &m_Bend);
 			RollBy(before, position);
 
 			// Landed this step: a bounce sound as loud as the landing was hard. (A ball held at the

@@ -185,6 +185,8 @@ namespace ge
 		void DrawStats(float deltaSeconds);
 		void DrawAudioPanel();
 		void DrawAiPanel();
+		/** The AI debugger's orders: stop, or run one way (ai::DebugOrder), to test the others with. */
+		void DrawAiOrders();
 		void DrawJobsPanel();
 		void DrawBenchmarkPanel();
 		void DrawHelp();
@@ -315,6 +317,15 @@ namespace ge
 			bool Blackboard = false;	// every point on its blackboard, named (the selected one)
 		};
 		AiView& GetAiView(const std::string& tree);
+		// Orders (DrawAiOrders): to whom, and how fast "run" is.
+		enum class AiOrderTo
+		{
+			Selected,
+			ItsTree,		// everyone with the selected one's tree (its team)
+			Everyone
+		};
+		AiOrderTo m_AiOrderTo = AiOrderTo::Selected;
+		float m_AiOrderSpeed = 300.f;	// cm/s
 		std::map<std::string, AiView> m_AiViews;
 		bool m_AiDraw = false;
 		bool m_AiConesFullLength = true;	// every cone at its real vision range (off: only the selected one; the rest 9 m)

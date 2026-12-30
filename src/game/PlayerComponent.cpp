@@ -20,6 +20,7 @@ namespace ge
 		// Virtual key codes (the same numbers as Windows' VK_ names; letters are their capitals).
 		constexpr int kKeySpace = 0x20;
 		constexpr int kMouseLeft = 0;
+		constexpr int kMouseRight = 1;
 
 		// UBallKickComponent
 		constexpr float kGroundPassPitch = 2.f;		// degrees; looking up less than this still plays it along the ground
@@ -93,6 +94,7 @@ namespace ge
 	{
 		m_Velocity = { 0.f, 0.f, 0.f };
 		m_ScanYawDegrees = 0.f;
+		m_WiderView = 0.f;
 		m_DashTimeLeft = 0.f;
 		m_Charging = false;
 		m_Charge = 0.f;
@@ -163,17 +165,26 @@ namespace ge
 		SetView(m_Yaw + input.GetMouseDeltaX() * LookSensitivity, m_Pitch - input.GetMouseDeltaY() * LookSensitivity);
 
 		// Both keys together cancel out. Yaw grows to the right (towards +Y when facing +X), so left is negative.
+		const float angle = ScanAngle + Boosts.ScanAngle;
 		float target = 0.f;
 		if (input.IsKeyDown('Q'))
 		{
-			target -= ScanAngle;
+			target -= angle;
 		}
 		if (input.IsKeyDown('E'))
 		{
-			target += ScanAngle;
+			target += angle;
 		}
 		// Fast at first and easing in at the end, like a quick turn of the head.
-		m_ScanYawDegrees = InterpTo(m_ScanYawDegrees, target, deltaSeconds, ScanSpeed);
+		m_ScanYawDegrees = InterpTo(m_ScanYawDegrees, target, deltaSeconds, ScanSpeed * Boosts.ScanSpeed);
+		// A wider view opens up over half a second or so, so that he sees it happen.
+		m_WiderView = InterpTo(m_WiderView, Boosts.View, deltaSeconds, 5.f);
+	}
+
+	float PlayerComponent::GetWiderView() const
+	{
+		const float turned = std::fabs(m_ScanYawDegrees) / std::max(ScanAngle + Boosts.ScanAngle, 1.f);
+		return m_WiderView + Boosts.ScanView * std::min(turned, 1.f);
 	}
 
 	// ---------------------------------------------------------------------------------------------
@@ -208,7 +219,7 @@ namespace ge
 		// Manager carries it along). It starts at that speed at once (a burst), ends early if he no longer
 		// has the ball (a pass), and afterwards he slows back to a walk at the braking rate, not all at once.
 		m_DashTimeLeft = CanDash ? std::max(m_DashTimeLeft - deltaSeconds, 0.f) : 0.f;
-		if (onGround && CanDash && m_DashTimeLeft <= 0.f && input.WasKeyPressed(kKeySpace))
+		if (onGround && CanDash && DashTime > 0.f && m_DashTimeLeft <= 0.f && input.WasKeyPressed(kKeySpace))
 		{
 			XMFLOAT2 direction = forward;
 			if (hasInput)
@@ -221,7 +232,8 @@ namespace ge
 			velocity = { direction.x * dashSpeed, direction.y * dashSpeed };
 			speed = dashSpeed;
 		}
-		const float walkCap = MaxWalkSpeed * (m_DashTimeLeft > 0.f ? DashSpeedScale : 1.f);
+		const float runSpeed = MaxWalkSpeed * Boosts.Run;
+		const float walkCap = m_DashTimeLeft > 0.f ? MaxWalkSpeed * DashSpeedScale : runSpeed;
 
 		if (onGround)
 		{
@@ -262,10 +274,10 @@ namespace ge
 			velocity.x += wish.x * MaxAcceleration * AirControl * deltaSeconds;
 			velocity.y += wish.y * MaxAcceleration * AirControl * deltaSeconds;
 			speed = std::hypot(velocity.x, velocity.y);
-			if (speed > MaxWalkSpeed)
+			if (speed > runSpeed)
 			{
-				velocity.x *= MaxWalkSpeed / speed;
-				velocity.y *= MaxWalkSpeed / speed;
+				velocity.x *= runSpeed / speed;
+				velocity.y *= runSpeed / speed;
 			}
 			m_Velocity.z -= Gravity * deltaSeconds;
 		}
@@ -431,7 +443,7 @@ namespace ge
 
 	float PlayerComponent::GetChargeFraction() const
 	{
-		return std::clamp(m_Charge / std::max(ChargeTime, 0.01f), 0.f, 1.f);
+		return std::clamp(m_Charge / GetChargeTime(), 0.f, 1.f);
 	}
 
 	float PlayerComponent::GetPowerScale() const
@@ -463,14 +475,28 @@ namespace ge
 			return;
 		}
 
+		if (m_Charging && input.WasMouseButtonPressed(kMouseRight))
+		{
+			// Thought better of it: no kick, a fake. The left button starts a new one only once it has
+			// been let go.
+			const float power = GetPowerScale();
+			IgnoreKickUntilReleased();
+			m_IgnoreUntilReleased = keyDown;
+			m_KeyWasDown = keyDown;
+			FakeKick(power);
+			return;
+		}
+
 		if (keyDown && !m_KeyWasDown)
 		{
 			m_Charging = true;
 			m_Charge = 0.f;
+			m_ChargeHeld = 0.f;
 		}
 		else if (keyDown && m_Charging)
 		{
-			m_Charge = std::min(m_Charge + deltaSeconds, ChargeTime);
+			m_Charge = std::min(m_Charge + deltaSeconds, GetChargeTime());
+			m_ChargeHeld += deltaSeconds;
 		}
 		else if (!keyDown && m_Charging)
 		{
@@ -521,7 +547,7 @@ namespace ge
 		}
 
 		const XMFLOAT3 direction = GetKickDirection();
-		const float speed = KickSpeed * std::max(powerScale, 0.f);
+		const float speed = GetKickSpeed(powerScale);
 		const XMFLOAT3 velocity = { direction.x * speed, direction.y * speed, direction.z * speed };
 
 		// From rest, so the result does not depend on how the ball was moving.
@@ -534,12 +560,31 @@ namespace ge
 		{
 			ball->Launch(velocity);
 		}
+		ball->SetBend(PassBend);
 		SoundEvents::Post(SoundEvent::Kick, ball->GetCenter(), speed / (KickSpeed * std::max(MaxPowerScale, 1.f)));
 		m_KickAnimTime = 0.f;	// his body plays the kick
 
 		if (OnKicked)
 		{
 			OnKicked(powerScale);
+		}
+		return true;
+	}
+
+	bool PlayerComponent::FakeKick(float powerScale)
+	{
+		m_KickAnimTime = 0.f;	// his body swings as for the real one
+		const BallComponent* ball = FindBallInRange();
+		if (ball == nullptr)
+		{
+			return false;	// nothing at his feet: nobody takes it for a pass
+		}
+		SoundEvents::Post(SoundEvent::Touch, ball->GetCenter(), 0.2f);	// the foot brushing over the ball
+		if (OnFaked)
+		{
+			const XMFLOAT3 direction = GetKickDirection();
+			const float speed = GetKickSpeed(powerScale);
+			OnFaked({ direction.x * speed, direction.y * speed, direction.z * speed });
 		}
 		return true;
 	}
@@ -554,7 +599,7 @@ namespace ge
 		}
 
 		const XMFLOAT3 direction = GetKickDirection();
-		const float speed = KickSpeed * std::max(powerScale, 0.f);
+		const float speed = GetKickSpeed(powerScale);
 		XMFLOAT3 position = ball->GetCenter();
 		XMFLOAT3 velocity = { direction.x * speed, direction.y * speed, direction.z * speed };
 		if (direction.z < 0.001f)
@@ -564,10 +609,11 @@ namespace ge
 		}
 		outPath.push_back(position);
 
+		BallComponent::Bend bend = PassBend;
 		const int maxSteps = (int)(kPredictMaxTime / kPredictStep);
 		for (int step = 1; step <= maxSteps; ++step)
 		{
-			ball->SimulateStep(position, velocity, kPredictStep);
+			ball->SimulateStep(position, velocity, kPredictStep, &bend);
 			if (step % kStepsPerPathPoint == 0)
 			{
 				outPath.push_back(position);
