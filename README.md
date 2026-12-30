@@ -3,7 +3,7 @@
 A small DirectX 12 engine in C++20 that renders a grass football pitch, built to run the 3d football game **ScanPass**. The engine (`grassengine`, a static library) handles rendering, grass, scenes, audio, AI, jobs and the editor; 
 `ScanPass` is the game that uses it. ScanPass is a 3D football game that focusing on scanning, player has to keep looking around to find the free team-mate and pass before time's up.
 
-[![Gameplay video on YouTube:](media/gameplay.jpg)](https://youtu.be/jVS7fA6ROzc)
+<a href="https://youtu.be/jVS7fA6ROzc"><img src="media/gameplay.jpg" alt="Gameplay video on YouTube" width="480"></a>
 
 ## Features
 
@@ -48,6 +48,8 @@ opponent AI's action is decided by their type + their vision cone + sounds + a t
 ![Diagram seen from above: the opponent looks back at the team-mate, predicts his position in 0.6 s and blocks the pass to it on his way to the player](media/ai-prediction.svg)
 
 *How he predicts: the opponent looks back at the team-mate for 0.3 s and remembers the position and velocity he saw. From these he works out where the team-mate will be 0.6 s later, runs into the pass to that place and follows it to the player. About every 0.5 s he looks back again and corrects his run.*
+
+![Editable behaviour tree in the editor](media/behaviour-tree.png)
 
 ### Local LLM difficulty director
 
