@@ -4,6 +4,7 @@ A small DirectX 12 engine in C++20 that renders a grass football pitch, built to
 `ScanPass` is the game that uses it. ScanPass is a 3D football game that focusing on scanning, player has to keep looking around to find the free team-mate and pass before time's up.
 
 Gameplay video on YouTube:
+
 <a href="https://youtu.be/jVS7fA6ROzc"><img src="media/gameplay.jpg" alt="Gameplay video on YouTube" width="480"></a>
 
 ## Features
